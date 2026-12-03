@@ -11,6 +11,7 @@ import {
   Radio, 
   Lock 
 } from 'lucide-react';
+import OnyxLogo from './OnyxLogo';
 
 export interface Question {
   id: number;
@@ -261,8 +262,8 @@ export default function PreAssessmentTerminal({ targetRole, onComplete }: PreAss
       {/* 1. PRE-START BRIEFING SCREEN */}
       {!started ? (
         <div className="max-w-xl w-full bg-[#0a0a0a]/90 border border-white/10 p-10 rounded-[2rem] shadow-2xl backdrop-blur-2xl text-center animate-in fade-in zoom-in-95 duration-500 relative z-10">
-          <div className="w-14 h-14 rounded-full bg-blue-500/10 border border-blue-500/30 flex items-center justify-center mx-auto mb-6 shadow-[0_0_30px_rgba(10,132,255,0.2)]">
-            <Lock className="w-6 h-6 text-[#0a84ff]" />
+          <div className="flex justify-center mb-6">
+            <OnyxLogo size={56} showWordmark={false} />
           </div>
 
           <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#0a84ff] block mb-2">Protocol Intake</span>
@@ -296,7 +297,7 @@ export default function PreAssessmentTerminal({ targetRole, onComplete }: PreAss
           {/* Header Controls */}
           <div className="flex items-center justify-between border-b border-white/10 pb-6 mb-8">
             <div className="flex items-center gap-3">
-              <Terminal className="w-5 h-5 text-[#0a84ff]" />
+              <OnyxLogo size={32} showWordmark={false} />
               <div>
                 <span className="text-[10px] font-mono uppercase tracking-widest text-gray-500 block">Active Protocol</span>
                 <span className="text-sm font-bold uppercase tracking-tight text-white">{currentQ.category}</span>

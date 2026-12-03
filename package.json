@@ -13,7 +13,9 @@
     "@auth/prisma-adapter": "^2.11.3",
     "@google/genai": "^1.44.0",
     "@monaco-editor/react": "^4.7.0",
+    "@neondatabase/serverless": "^1.2.2",
     "@pixiv/three-vrm": "^3.5.1",
+    "@prisma/adapter-neon": "^6.19.2",
     "@prisma/client": "^6.19.2",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.5.0",
@@ -30,8 +32,10 @@
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-markdown": "^10.1.0",
+    "simli-client": "^3.2.0",
     "tailwindcss-animate": "^1.0.7",
-    "three": "^0.183.2"
+    "three": "^0.183.2",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -41,6 +45,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/ws": "^8.18.2",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "prisma": "^6.19.2",

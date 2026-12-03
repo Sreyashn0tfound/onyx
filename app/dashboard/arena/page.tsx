@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronLeft, Trophy } from 'lucide-react';
+import OnyxLogo from '@/app/components/OnyxLogo';
 
 export default function BlackHoleArena() {
   const router = useRouter();
@@ -42,9 +43,13 @@ export default function BlackHoleArena() {
 
       <div className="w-full max-w-6xl relative z-10">
         <div className="flex justify-between items-center mb-10">
-          <button onClick={() => router.push('/dashboard')} className="flex items-center gap-2 text-gray-400 font-mono text-xs uppercase tracking-widest hover:text-white transition-colors">
-            <ChevronLeft size={16} /> Retreat from Orbit
-          </button>
+          <div className="flex items-center gap-5">
+            <OnyxLogo size={34} href="/dashboard" />
+            <div className="h-4 w-[1px] bg-white/15" />
+            <button onClick={() => router.push('/dashboard')} className="flex items-center gap-2 text-gray-400 font-mono text-xs uppercase tracking-widest hover:text-white transition-colors">
+              <ChevronLeft size={16} /> Retreat from Orbit
+            </button>
+          </div>
           <div className="px-6 py-2 rounded-full font-mono text-xs font-bold uppercase tracking-widest border border-purple-500/50 text-purple-400 bg-purple-500/10 shadow-[0_0_30px_rgba(168,85,247,0.4)]">
             The Black Hole Arena
           </div>

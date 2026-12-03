@@ -1,0 +1,61 @@
+================================================================================
+ONYX — FUTURE ROADMAP: HYBRID PHOTOREALISTIC INTERVIEWER AVATARS (OPTION A + B)
+================================================================================
+Reference Inspiration: https://youtu.be/34q6ZxF7MUc
+("Obviously Ignoring My AI Job Interviewer" — Zoom-style photorealistic AI human)
+
+1. PROBLEM WITH CURRENT SETUP
+-----------------------------
+- Currently, `app/components/InterviewRoom.tsx` and `app/dashboard/phase/[phaseId]/page.tsx`
+  render a single anime 3D model (`public/onyx.vrm`) for every persona.
+- Lip-sync is simulated via `Math.random() * 0.8` on the `aa` blendshape while
+  `isSpeaking === true`.
+
+2. TARGET: 5 DISTINCT PHOTOREALISTIC INTERVIEWERS
+-------------------------------------------------
+Map each Onyx persona to a dedicated photorealistic human portrait + idle video:
+  1. Shaun (Tech Lead)          -> Voice: en-US-GuyNeural
+  2. Jacob (System Architect)   -> Voice: en-GB-RyanNeural
+  3. Asha (HR & Composure)      -> Voice: en-US-MichelleNeural
+  4. Diva (Voiced Tutor)        -> Voice: en-US-JennyNeural
+  5. Amazon Q / Torii (HR/SDE)  -> Voice: en-US-AndrewMultilingualNeural
+
+3. HYBRID ARCHITECTURE (OPTION A + OPTION B) — 80% COST REDUCTION + SLOW-NET SAFE
+---------------------------------------------------------------------------------
+In a typical 10-minute technical interview, the candidate spends ~8 minutes typing
+code or speaking, and the AI panel speaks for ~2 minutes total (~6-8 turns of 15s).
+
+[STATE 1: IDLE / LISTENING — OPTION B (LOCAL CACHED MP4, $0 COST, 0 BANDWIDTH)]
+- Pre-generate 5 photorealistic corporate portraits (conference room / office background).
+- From each portrait, generate a seamless 6-8 second idle loop (`<persona>_idle.mp4`)
+  with natural blinking, breathing, and subtle head micro-movements.
+- Store in `public/avatars/{shaun,jacob,asha,diva,torii}_idle.mp4`.
+- Play `<persona>_idle.mp4` locally whenever `isSpeaking === false`.
+
+[STATE 2: SPEAKING — OPTION A (SIMLI API / HEYGEN LIVEAVATAR WEBRTC STREAM)]
+- Provider recommendation:
+  * Simli API (https://simli.com): ~$0.009 - $0.01/min ($10 free credit = 1,000 mins).
+    Supports uploading custom face photos so the idle MP4 and live speaking stream
+    use the exact same face.
+  * Alternative: HeyGen LiveAvatar API (~$0.01 - $0.10/min) or Tavus CVI (~$0.32/min).
+- When `/api/swarm` or `/api/chat/message` returns `audio_base64` (from `edge-tts`),
+  feed the PCM/MP3 audio buffer into the Simli WebRTC session for `activeAgent`.
+- Crossfade the video tile from `<persona>_idle.mp4` to the live WebRTC `<video>`
+  stream while `isSpeaking === true`, and crossfade back to idle on `onEnded`.
+- Effective cost per 10-minute interview (2 mins active speech): ~$0.02.
+
+[STATE 3: SLOW INTERNET / OFFLINE FALLBACK]
+- Pre-generate a local `<persona>_talking.mp4` loop for each of the 5 personas.
+- If `SIMLI_API_KEY` is unset or WebRTC connection times out (>1.5s on slow Wi-Fi),
+  connect `<audio ref={audioRef}>` to a Web Audio API `AnalyserNode` and toggle
+  between `<persona>_idle.mp4` and `<persona>_talking.mp4` whenever RMS audio energy
+  exceeds the speech threshold (pausing back to idle during inter-sentence pauses).
+
+4. FILES TO UPDATE WHEN IMPLEMENTING LATER
+------------------------------------------
+- `public/avatars/`                 -> Add 5 portraits + 5 `*_idle.mp4` + 5 `*_talking.mp4`
+- `app/components/AvatarTile.tsx`   -> New hybrid video component (Idle MP4 + Simli WebRTC + Audio Analyser fallback)
+- `app/components/InterviewRoom.tsx`-> Replace `<Canvas><OnyxAvatar url="/onyx.vrm" /></Canvas>` with `<AvatarTile persona={activeAgent} isSpeaking={isSpeaking} audioRef={audioRef} />` (or 3-tile Zoom grid for Shaun, Jacob, Asha)
+- `app/dashboard/phase/[phaseId]/page.tsx` -> Replace Diva's VRM canvas with `<AvatarTile persona="Diva" ... />`
+- `.env.local`                      -> Optional `NEXT_PUBLIC_SIMLI_API_KEY`
+================================================================================

@@ -11,6 +11,7 @@ import { useRef, useState, Suspense } from 'react';
 // --- NEW AUTH IMPORTS ---
 import { signIn } from 'next-auth/react';
 import { signUpAction } from '@/app/actions';
+import OnyxLogo from '@/app/components/OnyxLogo';
 
 // --- INSTANT-LOAD 3D BACKGROUND: THE CREATION CORE ---
 const CreationCore = () => {
@@ -145,12 +146,17 @@ export default function SignupPage() {
         </Canvas>
       </div>
 
+      {/* TOP-LEFT BRAND HEADER */}
+      <div className="absolute top-6 left-8 z-30">
+        <OnyxLogo size={36} subtitle="Operative Registry" href="/welcome" />
+      </div>
+
       {/* --- THE GLASSMORPHIC TERMINAL --- */}
       <div className="relative z-10 w-full max-w-md px-6 md:ml-auto md:mr-[10%] animate-in fade-in slide-in-from-right-8 duration-1000">
         
         <div className="flex flex-col mb-8 text-left">
-          <div className="w-12 h-12 rounded-full bg-black/50 border border-white/10 flex items-center justify-center mb-6 shadow-[0_0_30px_rgba(191,90,242,0.3)]">
-            <div className="w-3 h-3 bg-[#bf5af2] rounded-full animate-pulse shadow-[0_0_15px_rgba(191,90,242,1)]"></div>
+          <div className="mb-5">
+            <OnyxLogo size={52} showWordmark={false} />
           </div>
           <h1 className="text-4xl font-bold tracking-tighter text-white mb-2">Initialize Profile</h1>
           <p className="text-xs font-mono tracking-widest uppercase text-[#86868b]">

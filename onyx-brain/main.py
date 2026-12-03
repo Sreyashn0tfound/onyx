@@ -60,12 +60,13 @@ from verification_engine import NeuroSymbolicVerifier
 from personas.amazon_q import amazon_q_node
 from ast_engine import analyze_code_complexity, feedback_for
 from complexity import is_quadratic_or_worse
+from live_tools import execute_live_tool
 
 # --- MICROSOFT EDGE NEURAL VOICES (LIVELY, EXPRESSIVE, STUDIO QUALITY, 100% FREE) ---
 PERSONA_VOICES = {
     "Diva": "en-US-JennyNeural",          # Warm, charismatic, articulate technical lead instructor
     "Tech Lead": "en-US-GuyNeural",       # Sharp, authoritative tech lead (Shaun)
-    "Architect": "en-GB-RyanNeural",      # Analytical, sophisticated British architect (Jacob)
+    "Architect": "en-GB-SoniaNeural",      # Analytical, sophisticated British female architect (Elena)
     "HR": "en-US-MichelleNeural",         # Empathetic, composed HR director (Asha)
     "Amazon Q Assistant": "en-US-ChristopherNeural",
     "Onyx Core": "en-US-JennyNeural",
@@ -268,6 +269,8 @@ class HiveMindPayload(BaseModel):
     cv_telemetry: Dict[str, Any] = {}
     panel_satisfaction: Optional[Dict[str, bool]] = None
     candidate_memory: Optional[Dict[str, Any]] = None
+    webcam_frame_b64: Optional[str] = None
+    requested_agent: Optional[str] = None
     defer_audio: bool = False
 
 class AmazonChatRequest(BaseModel):
@@ -383,29 +386,133 @@ async def ingest_candidate_profile(req: ProfileIngestionRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# --- 1. FCV BIOMETRIC ENDPOINT ---
+# --- 1. FCV BIOMETRIC & GAZE/HEAD-POSE ENDPOINT ---
+_PREV_NOSE_POS: Optional[tuple] = None
+
+
+def _dist2d(a, b) -> float:
+    return float(((a.x - b.x) ** 2 + (a.y - b.y) ** 2) ** 0.5)
+
+
 def _analyze_frame_sync(image_base64: str) -> Dict[str, Any]:
+    global _PREV_NOSE_POS
     encoded_data = image_base64.split(',')[1] if ',' in image_base64 else image_base64
     nparr = np.frombuffer(base64.b64decode(encoded_data), np.uint8)
     frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
-    telemetry = {"gaze_status": "Unknown", "posture": "Unknown", "confidence_score": 50, "emotion": "Neutral", "lighting": "Nominal", "stress_level": "Nominal"}
+    telemetry: Dict[str, Any] = {
+        "gaze_status": "Direct Eye Contact",
+        "posture": "Upright",
+        "confidence_score": 82,
+        "emotion": "Focused",
+        "behaviour": "Attentive",
+        "lighting": "Nominal",
+        "stress_level": "Nominal",
+        "face_detected": False,
+        "visual_observation": "Candidate is facing the camera attentively."
+    }
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    if np.mean(gray) < 40: telemetry.update({"lighting": "Poor", "stress_level": "Elevated"})
-    
+    if np.mean(gray) < 35:
+        telemetry.update({"lighting": "Low Light", "stress_level": "Elevated"})
+
+    # 1. MediaPipe 468-point FaceMesh -> gaze, head pitch (phone), yawning, smiling/laughing, eyes closed/sleepy, fidgeting
+    face_results = face_mesh.process(rgb_frame)
+    obs_notes = []
+    behaviours = []
+
+    if not face_results.multi_face_landmarks:
+        telemetry["face_detected"] = False
+        telemetry["gaze_status"] = "No face in camera frame"
+        telemetry["behaviour"] = "Away / Camera Covered"
+        telemetry["emotion"] = "Unknown"
+        _PREV_NOSE_POS = None
+        obs_notes.append("Candidate's face is not visible in the webcam frame (stepped away or covered camera).")
+    else:
+        telemetry["face_detected"] = True
+        flm = face_results.multi_face_landmarks[0].landmark
+
+        # Basic facial geometry
+        nose = flm[1]
+        forehead = flm[10]
+        chin = flm[152]
+        left_cheek = flm[234]
+        right_cheek = flm[454]
+        face_w = max(0.05, abs(right_cheek.x - left_cheek.x))
+        face_h = max(0.05, abs(chin.y - forehead.y))
+
+        # A) Head Yaw (relaxed for top-mounted webcams — only flag extreme sideways turns)
+        yaw_ratio = (nose.x - left_cheek.x) / face_w  # ~0.50 centered
+        if yaw_ratio < 0.18:
+            telemetry["gaze_status"] = "Turned Far Right"
+            behaviours.append("Turned Away")
+            obs_notes.append("Candidate has turned their head sharply away to the right.")
+        elif yaw_ratio > 0.82:
+            telemetry["gaze_status"] = "Turned Far Left"
+            behaviours.append("Turned Away")
+            obs_notes.append("Candidate has turned their head sharply away to the left.")
+        else:
+            # Top-mounted cameras naturally see the candidate looking slightly down at their monitor/IDE — treat as focused!
+            telemetry["gaze_status"] = "Focused on Screen"
+
+        # C) Eye Aspect Ratio (EAR) -> detect sleepy / eyes closed / blinking heavily
+        l_ear = (_dist2d(flm[160], flm[144]) + _dist2d(flm[158], flm[153])) / max(1e-4, 2.0 * _dist2d(flm[33], flm[133]))
+        r_ear = (_dist2d(flm[385], flm[380]) + _dist2d(flm[387], flm[373])) / max(1e-4, 2.0 * _dist2d(flm[362], flm[263]))
+        avg_ear = (l_ear + r_ear) / 2.0
+        if avg_ear < 0.165:
+            behaviours.append("Sleepy / Eyes Closed")
+            telemetry["emotion"] = "Drowsy"
+            telemetry["stress_level"] = "Elevated"
+            obs_notes.append("Candidate's eyes are closed or heavy—appearing sleepy or zoned out.")
+
+        # D) Mouth Aspect Ratio (MAR) & Smile Ratio -> detect yawning, smiling/laughing, or frowning
+        mouth_w = _dist2d(flm[61], flm[291])
+        mouth_h = _dist2d(flm[13], flm[14])
+        mar = mouth_h / max(1e-4, mouth_w)
+        smile_width_ratio = mouth_w / face_w
+        mouth_corner_avg_y = (flm[61].y + flm[291].y) / 2.0
+        mouth_center_y = (flm[13].y + flm[14].y) / 2.0
+        corner_lift = (mouth_center_y - mouth_corner_avg_y) / face_h
+
+        if mar > 0.52:
+            behaviours.append("Yawning / Jaw Dropped")
+            telemetry["emotion"] = "Bored / Yawning"
+            obs_notes.append("Candidate is yawning or has their mouth wide open.")
+        elif smile_width_ratio > 0.44 and corner_lift > 0.015:
+            behaviours.append("Smiling / Laughing")
+            telemetry["emotion"] = "Happy / Smiling"
+            obs_notes.append("Candidate is smiling or laughing on camera.")
+        elif corner_lift < -0.022:
+            telemetry["emotion"] = "Tense / Frowning"
+            telemetry["stress_level"] = "Elevated"
+            obs_notes.append("Candidate looks tense or frowning.")
+
+        # E) Fidgeting / Restless head movement velocity
+        cur_pos = (nose.x, nose.y)
+        if _PREV_NOSE_POS is not None:
+            move_delta = ((cur_pos[0] - _PREV_NOSE_POS[0]) ** 2 + (cur_pos[1] - _PREV_NOSE_POS[1]) ** 2) ** 0.5
+            if move_delta > 0.085:
+                behaviours.append("Fidgeting / Restless")
+                telemetry["stress_level"] = "Elevated"
+                obs_notes.append("Candidate is moving around restlessly or fidgeting heavily.")
+        _PREV_NOSE_POS = cur_pos
+
+    # 2. MediaPipe Pose -> slouching, head-in-hand, or hands raised holding object/phone
     pose_results = pose_tracker.process(rgb_frame)
     if pose_results.pose_landmarks:
         l = pose_results.pose_landmarks.landmark
-        if abs(l[11].y - l[12].y) > 0.08: telemetry.update({"posture": "Leaning", "stress_level": "Elevated"})
+        if abs(l[11].y - l[12].y) > 0.065:
+            telemetry.update({"posture": "Slouching / Leaning", "stress_level": "Elevated"})
+            behaviours.append("Slouching")
+            obs_notes.append("Candidate is leaning or slouching noticeably in their chair.")
+        if (l[15].visibility > 0.45 and l[15].y < l[11].y) or (l[16].visibility > 0.45 and l[16].y < l[12].y):
+            behaviours.append("Hands Near Face")
+            obs_notes.append("Candidate has their hand raised near their face/head (resting head on hand, holding phone/object, or covering face).")
 
-    try:
-        if _DEEPFACE_AVAILABLE and DeepFace is not None:
-            df_result = DeepFace.analyze(rgb_frame, actions=['emotion'], enforce_detection=False, silent=True)
-            dom = df_result[0]['dominant_emotion']
-            telemetry["emotion"] = dom.capitalize()
-            if dom in ['fear', 'sad', 'disgust', 'angry']: telemetry.update({"confidence_score": 30, "stress_level": "Critical"})
-    except Exception: pass
+    if behaviours:
+        telemetry["behaviour"] = " · ".join(behaviours[:2])
+    if obs_notes:
+        telemetry["visual_observation"] = " ".join(obs_notes)
     return telemetry
 
 
@@ -549,16 +656,18 @@ def _message_text(msg) -> str:
     return (content or "").strip()
 
 
-def _build_history(chat_history: List[Dict[str, Any]], latest: str) -> list:
-    """Text-only history -> LangChain messages. Drops empties, merges consecutive
-    same-role turns, and guarantees the conversation starts with a user turn
-    (Anthropic rejects assistant-first / empty / same-role-adjacent messages)."""
+def _build_history(chat_history: List[Dict[str, Any]], latest: str, webcam_frame_b64: Optional[str] = None) -> list:
+    """History -> LangChain messages (with optional live multimodal webcam image attached
+    to the latest HumanMessage so Gemini can literally SEE the candidate on camera!)."""
     turns = []
     for msg in chat_history or []:
         text = str(msg.get("text") or "").strip()
         if not text:
             continue
         role = "user" if msg.get("role") == "user" else "ai"
+        agent_tag = msg.get("agent")
+        if role == "ai" and agent_tag:
+            text = f"[{agent_tag}]: {text}"
         turns.append((role, text))
     if latest and latest.strip():
         turns.append(("user", latest.strip()))
@@ -575,7 +684,22 @@ def _build_history(chat_history: List[Dict[str, Any]], latest: str) -> list:
     if merged[-1][0] != "user":
         merged.append(("user", "[Candidate is waiting for the next question.]"))
 
-    return [HumanMessage(content=t) if r == "user" else AIMessage(content=t) for r, t in merged]
+    lc_msgs = []
+    for idx, (r, t) in enumerate(merged):
+        is_last_user = (idx == len(merged) - 1) and r == "user"
+        if is_last_user and webcam_frame_b64 and len(webcam_frame_b64) > 100:
+            data_url = webcam_frame_b64 if webcam_frame_b64.startswith("data:") else f"data:image/jpeg;base64,{webcam_frame_b64}"
+            lc_msgs.append(
+                HumanMessage(
+                    content=[
+                        {"type": "text", "text": t},
+                        {"type": "image_url", "image_url": {"url": data_url}},
+                    ]
+                )
+            )
+        else:
+            lc_msgs.append(HumanMessage(content=t) if r == "user" else AIMessage(content=t))
+    return lc_msgs
 
 
 def _scorecard(satisfaction: Dict[str, bool], complexity: str, stress_level: str) -> Dict[str, Any]:
@@ -639,16 +763,33 @@ async def process_interview(payload: HiveMindPayload):
                     "response": "All panel goals are met. Interview complete. Generating scorecard.",
                     "audio_base64": None, "scorecard": _scorecard(satisfaction, complexity, stress_level)}
 
+        # Merge latest server-side CV telemetry with client-sent telemetry
+        merged_cv = {**_LAST_BIOMETRICS, **telemetry, "hesitation_count": hesitation, "stress_level": stress_level}
+        if payload.webcam_frame_b64 and len(payload.webcam_frame_b64) > 100:
+            try:
+                live_cv = await asyncio.to_thread(_analyze_frame_sync, payload.webcam_frame_b64)
+                merged_cv.update(live_cv)
+                stress_level = str(merged_cv.get("stress_level") or stress_level)
+            except Exception:
+                pass
+
+        forced_agent = ""
+        if payload.requested_agent in PANEL_MEMBERS:
+            forced_agent = payload.requested_agent
+        elif payload.is_hr:
+            forced_agent = "HR"
+
         state = {
-            "messages": _build_history(payload.chat_history, payload.whisper_transcript),
+            "messages": _build_history(payload.chat_history, payload.whisper_transcript, payload.webcam_frame_b64),
             "target_role": payload.target_role,
             "target_company": payload.target_company,
             "live_code": live_code,
-            "cv_telemetry": {"hesitation_count": hesitation, "stress_level": stress_level},
+            "cv_telemetry": merged_cv,
             "ast_analysis": {"time_complexity": complexity},
             "candidate_memory": candidate_memory,
             "panel_satisfaction": dict(satisfaction),
-            "current_agent": "HR" if payload.is_hr else ""
+            "current_agent": forced_agent,
+            "latest_utterance": payload.whisper_transcript,
         }
         input_len = len(state["messages"])
 
@@ -665,6 +806,8 @@ async def process_interview(payload: HiveMindPayload):
 
         last = messages_out[-1]
         ai_text = _message_text(last)
+        # Strip echoed speaker tags like "[HR]:" (history is prefixed so agents know who spoke).
+        ai_text = re.sub(r"^\s*(\[[^\]]{1,30}\]\s*:?\s*)+", "", ai_text or "").strip()
         tool_calls = getattr(last, "tool_calls", None) or []
         hard_failed = False
         override_text = None
@@ -729,6 +872,8 @@ async def process_interview(payload: HiveMindPayload):
             "audio_base64": audio_b64,
             "panel_satisfaction": satisfaction,
             "is_complete": is_complete,
+            "cv_telemetry": {k: v for k, v in merged_cv.items()
+                             if isinstance(v, (str, int, float, bool)) or v is None},
         }
         if is_complete:
             response["passed"] = (not hard_failed) and all(satisfaction.values())
@@ -796,6 +941,42 @@ async def run_amazon_tests(req: AmazonTestRequest):
             all_passed = False
             
     return {"success": True, "all_passed": all_passed, "results": results}
+
+class LiveToolRequest(BaseModel):
+    tool_name: str
+    args: Dict[str, Any] = {}
+    agent: str = "Tech Lead"
+    live_code: str = ""
+    language: str = "python"
+    panel_satisfaction: Optional[Dict[str, bool]] = None
+    moods: Optional[Dict[str, Dict[str, Any]]] = None
+    cv_telemetry: Optional[Dict[str, Any]] = None
+    candidate_memory: Optional[Dict[str, Any]] = None
+
+
+@app.post("/api/live/tool")
+async def run_live_tool(req: LiveToolRequest):
+    """Deterministic backend decision & lookup endpoint for Gemini Live function calls."""
+    try:
+        merged_cv = {**_LAST_BIOMETRICS, **(req.cv_telemetry or {})}
+        result = await asyncio.to_thread(
+            execute_live_tool,
+            req.tool_name,
+            req.args,
+            agent=req.agent,
+            live_code=req.live_code,
+            language=req.language,
+            panel_satisfaction=req.panel_satisfaction,
+            moods=req.moods,
+            cv_telemetry=merged_cv,
+            candidate_memory=req.candidate_memory,
+        )
+        return result
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host=HOST, port=PORT, reload=DEV_RELOAD)

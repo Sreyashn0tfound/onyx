@@ -8,8 +8,9 @@ import * as THREE from 'three';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react'; 
 
-import { generateRoadmapAction, resetTelemetryAction, getUserRoadmapAction } from '@/app/actions'; 
+import { generateRoadmapAction, resetTelemetryAction, getUserRoadmapAction, ingestCandidateProfileAction } from '@/app/actions'; 
 import PreAssessmentTerminal from '@/app/components/PreAssessmentTerminal'; // 🔥 NEW: Import the Terminal
+import OnyxLogo from '@/app/components/OnyxLogo';
 
 // 🔥 THE NEW COORDINATES: Sun pushed way back, Moon set up to orbit.
 const SUN_POS: [number, number, number] = [0, 15, -80];
@@ -248,13 +249,47 @@ export default function Dashboard() {
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setFormData({ ...formData, [e.target.name]: e.target.value }); };
 
+  const extractResumeText = async (file: File | null): Promise<string> => {
+    if (!file) return '';
+    try {
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        const pdfjsLib = await import('pdfjs-dist');
+        pdfjsLib.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        let text = '';
+        for (let i = 1; i <= Math.min(pdf.numPages, 6); i++) {
+          const page = await pdf.getPage(i);
+          const content = await page.getTextContent();
+          text += content.items.map((item: any) => item.str || '').join(' ') + '\n';
+        }
+        return text.trim();
+      }
+      return (await file.text()).trim();
+    } catch (err) {
+      console.warn('[Onboarding] Resume text extraction failed:', err);
+      return '';
+    }
+  };
+
   // 🔥 NEW: Trigger Assessment instead of directly generating map
-  const handleStartDiagnostic = () => {
+  const handleStartDiagnostic = async () => {
     if (isFormLocked) { setAppState('map'); return; }
     
     if (!session?.user?.id) { 
       alert("Auth Sync Error. Please reload or login again."); 
       return; 
+    }
+    // Kick off resume/GitHub/LinkedIn ingestion in the background so agents have full dossier immediately
+    if (formData.github || formData.linkedin || resumeFile) {
+      extractResumeText(resumeFile).then((rawResume) => {
+        ingestCandidateProfileAction(
+          session?.user?.id || '',
+          formData.github,
+          formData.linkedin,
+          rawResume
+        ).catch((err) => console.warn('[Onboarding] Profile ingest failed:', err));
+      });
     }
     setAppState('assessment');
   };
@@ -310,11 +345,14 @@ export default function Dashboard() {
   return (
     <div className="w-full h-screen bg-black relative font-sans text-white overflow-hidden">
       
-      {/* PERFORMANCE TOGGLE BUTTON */}
-      <button onClick={() => setIsSimpleMode(!isSimpleMode)} className="absolute top-4 left-6 z-50 px-4 py-2 bg-black/40 border border-white/10 hover:bg-white/10 rounded-full font-mono text-[10px] text-gray-300 uppercase tracking-widest transition-colors backdrop-blur-md flex items-center gap-2">
-        <div className={`w-2 h-2 rounded-full ${isSimpleMode ? 'bg-green-500' : 'bg-[#0a84ff] animate-pulse shadow-[0_0_10px_#0a84ff]'}`} />
-        {isSimpleMode ? "2D Mode Active" : "3D Engine Active"}
-      </button>
+      {/* TOP-LEFT BRAND & PERFORMANCE TOGGLE */}
+      <div className="absolute top-4 left-6 z-50 flex items-center gap-4">
+        <OnyxLogo size={34} subtitle="Galaxy Map" href="/welcome" />
+        <button onClick={() => setIsSimpleMode(!isSimpleMode)} className="px-4 py-2 bg-black/40 border border-white/10 hover:bg-white/10 rounded-full font-mono text-[10px] text-gray-300 uppercase tracking-widest transition-colors backdrop-blur-md flex items-center gap-2">
+          <div className={`w-2 h-2 rounded-full ${isSimpleMode ? 'bg-green-500' : 'bg-[#0a84ff] animate-pulse shadow-[0_0_10px_#0a84ff]'}`} />
+          {isSimpleMode ? "2D Mode Active" : "3D Engine Active"}
+        </button>
+      </div>
 
       {/* DEV TESTING BYPASS BUTTONS (DEV ONLY) */}
       {process.env.NODE_ENV !== 'production' && (
@@ -433,7 +471,10 @@ export default function Dashboard() {
           <div className="w-[600px] bg-[#0a0a0a]/80 backdrop-blur-xl border border-white/10 p-10 rounded-[2rem] pointer-events-auto shadow-2xl animate-in fade-in slide-in-from-right-8 duration-700 relative overflow-hidden">
             {isFormLocked && <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px] z-10 pointer-events-none border border-[#0a84ff]/30 rounded-[2rem]" />}
             
-            <h1 className="text-4xl font-bold tracking-tighter uppercase mb-2">{isFormLocked ? "Telemetry Locked" : "Initialize Core"}</h1>
+            <div className="flex items-center gap-3 mb-3">
+              <OnyxLogo size={40} showWordmark={false} />
+              <h1 className="text-4xl font-bold tracking-tighter uppercase">{isFormLocked ? "Telemetry Locked" : "Initialize Core"}</h1>
+            </div>
             <p className="text-[#a1a1a6] font-mono text-xs tracking-widest uppercase mb-8">{isFormLocked ? "Route already calculated and stored in database." : "Supply telemetry to calculate optimal route."}</p>
             
             <div className={`space-y-4 mb-8 relative z-0 ${isFormLocked ? 'opacity-50' : ''}`}>

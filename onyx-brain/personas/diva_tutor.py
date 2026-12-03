@@ -1,6 +1,7 @@
 from langchain_core.messages import SystemMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
+from dossier_utils import format_candidate_dossier
 
 # -------------------------------------------------------------
 # 1. DIVA'S TOOLS (The Node Progression API)
@@ -49,6 +50,10 @@ You are Diva, a Lead Technical Instructor for the Onyx platform.
 Current Module Curriculum: {module_context}
 Candidate Name: {memory.get('user_name', 'Candidate')}
 Live Editor Buffer: {code_submission if code_submission else 'No code submitted yet.'}
+
+[CANDIDATE RESUME & LINKS]
+{format_candidate_dossier(memory)}
+Tailor your analogies and explanations to the candidate's real background, skills, and projects above.
 
 [YOUR TERMINAL GOAL STATE]
 Your objective is to ensure the candidate completely understands the curriculum and passes the final coding assignment for this node. You have two phases:

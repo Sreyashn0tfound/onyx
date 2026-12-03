@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="onyxBgGlow" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.45"/>
+      <stop offset="55%" stop-color="#0a84ff" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#050508" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="onyxRim" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="48%" stop-color="#e0f2fe"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+    <linearGradient id="onyxFacetL" x1="20" y1="14" x2="64" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e293b" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#0f172a" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#090d16" stop-opacity="0.98"/>
+    </linearGradient>
+    <linearGradient id="onyxFacetR" x1="64" y1="14" x2="108" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e1b4b" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#090714" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#2e1065" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="onyxNeural" x1="26" y1="24" x2="102" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+    <linearGradient id="onyxOrbit" x1="8" y1="78" x2="120" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#a855f7" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Ambient Halo -->
+  <circle cx="64" cy="64" r="60" fill="url(#onyxBgGlow)"/>
+
+  <!-- Back half of tilted orbital ring -->
+  <path d="M 14 74 A 53 18 0 0 1 114 54" stroke="url(#onyxOrbit)" stroke-width="2.5" stroke-dasharray="4 4" stroke-opacity="0.45" fill="none" transform="rotate(-18 64 64)"/>
+
+  <!-- Obsidian Crystal Body (Left & Right Facets) -->
+  <polygon points="64,10 104,34 96,92 64,118 32,92 24,34" fill="#07070c"/>
+  <polygon points="64,10 64,62 32,92 24,34" fill="url(#onyxFacetL)"/>
+  <polygon points="64,10 104,34 96,92 64,62" fill="url(#onyxFacetR)"/>
+  <polygon points="64,62 96,92 64,118 32,92" fill="#0d0a1a"/>
+
+  <!-- Internal Facet Ridges & Neural Constellation Lines -->
+  <g stroke="url(#onyxNeural)" stroke-linecap="round">
+    <line x1="64" y1="10" x2="64" y2="118" stroke-width="2" stroke-opacity="0.75"/>
+    <line x1="24" y1="34" x2="96" y2="92" stroke-width="1.6" stroke-opacity="0.55"/>
+    <line x1="104" y1="34" x2="32" y2="92" stroke-width="1.6" stroke-opacity="0.55"/>
+    <polyline points="42,40 64,28 86,44 78,76 50,78 42,40" stroke-width="1.8" stroke-opacity="0.9" fill="rgba(56,189,248,0.07)"/>
+    <line x1="42" y1="40" x2="64" y2="62" stroke-width="1.6" stroke-opacity="0.85"/>
+    <line x1="86" y1="44" x2="64" y2="62" stroke-width="1.6" stroke-opacity="0.85"/>
+    <line x1="78" y1="76" x2="64" y2="62" stroke-width="1.6" stroke-opacity="0.85"/>
+    <line x1="50" y1="78" x2="64" y2="62" stroke-width="1.6" stroke-opacity="0.85"/>
+  </g>
+
+  <!-- Outer Crystal Rim -->
+  <polygon points="64,10 104,34 96,92 64,118 32,92 24,34" stroke="url(#onyxRim)" stroke-width="3.8" stroke-linejoin="round" fill="none"/>
+
+  <!-- Neural Constellation Nodes -->
+  <circle cx="64" cy="28" r="3.2" fill="#38bdf8"/>
+  <circle cx="42" cy="40" r="3" fill="#22d3ee"/>
+  <circle cx="86" cy="44" r="3" fill="#a855f7"/>
+  <circle cx="50" cy="78" r="2.8" fill="#38bdf8"/>
+  <circle cx="78" cy="76" r="2.8" fill="#c084fc"/>
+  <circle cx="64" cy="62" r="6" fill="#38bdf8" fill-opacity="0.35"/>
+  <circle cx="64" cy="62" r="3.6" fill="#ffffff"/>
+
+  <!-- Front half of tilted orbital ring -->
+  <path d="M 114 54 A 53 18 0 0 1 14 74" stroke="url(#onyxOrbit)" stroke-width="3.2" stroke-linecap="round" fill="none" transform="rotate(-18 64 64)"/>
+  <circle cx="107" cy="44" r="3.8" fill="#22d3ee"/>
+</svg>

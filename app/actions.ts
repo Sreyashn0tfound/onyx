@@ -6,6 +6,14 @@ import bcrypt from 'bcryptjs';
 import { auth } from '@/auth';
 import { BRAIN_URL, brainHeaders } from '@/lib/brain';
 import { genai, GEMINI_MODELS } from '@/lib/gemini';
+import { GoogleGenAI, Modality } from '@google/genai';
+import {
+  buildLiveSystemInstruction,
+  getLiveToolDeclarations,
+  LIVE_VOICES,
+  type LivePersonaAgent,
+  type MoodMap,
+} from '@/lib/liveConfig';
 
 // Groq is reserved exclusively for fast speech-to-text (Whisper).
 // All LLM reasoning & generation is powered by Google Gemini (Flash & Argon).
@@ -341,6 +349,47 @@ export async function signUpAction(formData: FormData) {
   }
 }
 
+// --- HELPER: FULL CANDIDATE MEMORY (RESUME + GITHUB + LINKEDIN + WEAK SPOTS) ---
+function buildCandidateMemory(
+  user: {
+    id: string;
+    name?: string | null;
+    targetCompany?: string | null;
+    targetRole?: string | null;
+    diagnosticScore?: number | null;
+    githubUrl?: string | null;
+    linkedinUrl?: string | null;
+    rawResumeText?: string | null;
+    profileTelemetry?: any;
+  },
+  fallbackCompany = "FAANG",
+  fallbackRole = "Software Engineer"
+) {
+  const telemetry = (user.profileTelemetry && typeof user.profileTelemetry === "object")
+    ? (user.profileTelemetry as Record<string, any>)
+    : {};
+  const resumeIntel = telemetry.resume_intel || {};
+  const weakSpots =
+    telemetry.weaknesses ||
+    resumeIntel.red_flags ||
+    ["Unknown"];
+
+  return {
+    user_id: user.id,
+    user_name: user.name || "Candidate",
+    target_company: user.targetCompany || fallbackCompany,
+    target_role: user.targetRole || fallbackRole,
+    elo_rating: user.diagnosticScore || 1200,
+    github_url: user.githubUrl || telemetry.github_url || "",
+    linkedin_url: user.linkedinUrl || telemetry.linkedin_url || "",
+    github_intel: telemetry.github_intel || {},
+    linkedin_intel: telemetry.linkedin_intel || {},
+    resume_intel: resumeIntel,
+    raw_resume_excerpt: (user.rawResumeText || telemetry.raw_resume_excerpt || "").slice(0, 2500),
+    weak_spots: weakSpots,
+  };
+}
+
 // --- ACTION 11: THE ONYX BRAIN BRIDGE (THE PANEL SWARM) ---
 export async function submitToOnyxBrainAction(payload: {
   target_role: string;
@@ -349,9 +398,11 @@ export async function submitToOnyxBrainAction(payload: {
   live_code: string;
   language?: string;
   whisper_transcript: string;
-  chat_history: { role: string; text: string }[];
+  chat_history: { role: string; text: string; agent?: string }[];
   cv_telemetry: Record<string, any>;
   panel_satisfaction: Record<string, boolean>; // goal state is echoed back by the brain every turn
+  webcam_frame_b64?: string | null;
+  requested_agent?: string | null;
 }) {
   try {
     // Identity comes from the session, never from the client payload.
@@ -359,14 +410,18 @@ export async function submitToOnyxBrainAction(payload: {
     const session = await auth();
     const userId = session?.user?.id;
     if (userId) {
-      const user = await prisma.user.findUnique({ where: { id: userId } });
-      if (user) {
+      try {
+        const user = await prisma.user.findUnique({ where: { id: userId } });
+        if (user) {
+          candidate_memory = buildCandidateMemory(user, payload.target_company, payload.target_role);
+        }
+      } catch (dbErr: any) {
+        console.warn('[submitToOnyxBrainAction] DB lookup failed, continuing with session fallback:', dbErr?.message);
         candidate_memory = {
-          user_name: user.name || "Candidate",
-          target_company: user.targetCompany || payload.target_company,
-          target_role: user.targetRole || payload.target_role,
-          elo_rating: user.diagnosticScore || 1200,
-          weak_spots: (user.profileTelemetry as any)?.weaknesses || ["Unknown"]
+          user_id: userId,
+          user_name: session?.user?.name || 'Candidate',
+          target_company: payload.target_company,
+          target_role: payload.target_role,
         };
       }
     }
@@ -452,12 +507,18 @@ export async function chatWithDivaAction(
 
   try {
     const session = await auth();
-    const candidateMemory = {
+    let candidateMemory: Record<string, any> = {
       user_name: session?.user?.name || "Candidate",
       user_id: session?.user?.id || "anonymous",
       target_company: "FAANG",
       target_role: "Software Engineer"
     };
+    if (session?.user?.id) {
+      const user = await prisma.user.findUnique({ where: { id: session.user.id } });
+      if (user) {
+        candidateMemory = buildCandidateMemory(user);
+      }
+    }
 
     const finalPayload = {
       text: liveCode ? `${text}\n\n[Live Editor Buffer]:\n${liveCode}` : text,
@@ -552,29 +613,68 @@ export async function ingestCandidateProfileAction(_clientUserId: string, github
     const session = await auth();
     const userId = session?.user?.id;
     if (!userId) return { success: false, error: "Unauthorized" };
-    console.log("Server Action: Hitting Python Parser Service...");
-    const response = await fetch(`${BRAIN_URL}/api/profile/ingest`, {
-      method: "POST",
-      headers: brainHeaders(),
-      body: JSON.stringify({
-        github_url: githubUrl,
-        linkedin_url: linkedinUrl,
-        raw_resume: rawResume
-      }),
+
+    // Always persist raw links & resume text directly on User so agents can see them even if parser is offline.
+    const cleanGithub = (githubUrl || "").trim();
+    const cleanLinkedin = (linkedinUrl || "").trim();
+    const cleanResume = (rawResume || "").trim().slice(0, 20000);
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(cleanGithub ? { githubUrl: cleanGithub } : {}),
+        ...(cleanLinkedin ? { linkedinUrl: cleanLinkedin } : {}),
+        ...(cleanResume ? { rawResumeText: cleanResume } : {}),
+      }
     });
 
-    if (!response.ok) throw new Error("Parser Backend Error");
-    const data = await response.json();
-
-    if (data.status === "success") {
-      // Save the resulting parsed JSON dossier into the profileTelemetry DB column
-      await prisma.user.update({
-        where: { id: userId },
-        data: { profileTelemetry: data.dossier }
+    console.log("Server Action: Hitting Python Parser Service...");
+    try {
+      const response = await fetch(`${BRAIN_URL}/api/profile/ingest`, {
+        method: "POST",
+        headers: brainHeaders(),
+        body: JSON.stringify({
+          github_url: cleanGithub,
+          linkedin_url: cleanLinkedin,
+          raw_resume: cleanResume
+        }),
+        signal: AbortSignal.timeout(25_000),
       });
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data.status === "success" && data.dossier) {
+          const mergedDossier = {
+            ...data.dossier,
+            github_url: cleanGithub,
+            linkedin_url: cleanLinkedin,
+            raw_resume_excerpt: cleanResume.slice(0, 2500),
+          };
+          await prisma.user.update({
+            where: { id: userId },
+            data: { profileTelemetry: mergedDossier }
+          });
+          return { success: true, dossier: mergedDossier };
+        }
+      }
+    } catch (parserErr: any) {
+      console.warn("[ingestCandidateProfileAction] Parser unreachable, saving raw dossier fallback:", parserErr?.message);
     }
-    
-    return { success: true, dossier: data.dossier };
+
+    // Fallback dossier when Python parser is offline
+    const fallbackDossier = {
+      github_url: cleanGithub,
+      linkedin_url: cleanLinkedin,
+      raw_resume_excerpt: cleanResume.slice(0, 2500),
+      github_intel: cleanGithub ? { username: cleanGithub.replace(/\/+$/, "").split("/").pop() } : {},
+      linkedin_intel: cleanLinkedin ? { linkedin_id: cleanLinkedin.replace(/\/+$/, "").split("/").pop() } : {},
+      resume_intel: {},
+    };
+    await prisma.user.update({
+      where: { id: userId },
+      data: { profileTelemetry: fallbackDossier }
+    });
+    return { success: true, dossier: fallbackDossier };
   } catch (error: any) {
     return { success: false, error: error.message };
   }
@@ -647,5 +747,229 @@ Return strictly a JSON object with this exact structure:
     return { success: true, report };
   } catch (error: any) {
     return { success: false, error: error.message };
+  }
+}
+
+// Short-lived in-memory dossier cache (5 min TTL) to avoid Neon DB round-trip latency on every Live tool call / handoff
+const candidateMemoryCache = new Map<string, { data: Record<string, any>; expiresAt: number }>();
+
+async function getCachedCandidateMemory(userId: string, fallbackCompany = 'FAANG', fallbackRole = 'Software Engineer') {
+  const cached = candidateMemoryCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  try {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) return null;
+    const mem = buildCandidateMemory(user, fallbackCompany, fallbackRole);
+    candidateMemoryCache.set(userId, { data: mem, expiresAt: Date.now() + 5 * 60 * 1000 });
+    return mem;
+  } catch (dbErr: any) {
+    console.warn('[getCachedCandidateMemory] DB unreachable, continuing without dossier:', dbErr?.message);
+    return cached?.data || null;
+  }
+}
+
+// --- ACTION 18: MINT EPHEMERAL GEMINI LIVE TOKEN + SIMLI SESSION (T1, T2, T4) ---
+export async function createLiveSessionAction(params: {
+  agent: LivePersonaAgent;
+  targetCompany: string;
+  targetRole: string;
+  panelSatisfaction?: Record<string, boolean>;
+  moods?: Partial<MoodMap>;
+  moduleContext?: string;
+  rollingSummary?: string;
+}) {
+  try {
+    const session = await auth();
+    const userId = session?.user?.id;
+    let candidateMemory: Record<string, any> = {
+      user_name: session?.user?.name || 'Candidate',
+      target_company: params.targetCompany,
+      target_role: params.targetRole,
+    };
+
+    if (userId) {
+      const cachedMem = await getCachedCandidateMemory(userId, params.targetCompany, params.targetRole);
+      if (cachedMem) candidateMemory = cachedMem;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY || '';
+    if (!apiKey) {
+      return { success: false, error: 'GEMINI_API_KEY not configured on server.' };
+    }
+
+    const model = process.env.GEMINI_LIVE_MODEL || 'gemini-2.5-flash-native-audio-preview-12-2025';
+    const voiceName = LIVE_VOICES[params.agent] || 'Fenrir';
+    const systemInstruction = buildLiveSystemInstruction({
+      agent: params.agent,
+      targetCompany: params.targetCompany,
+      targetRole: params.targetRole,
+      candidateMemory,
+      panelSatisfaction: params.panelSatisfaction,
+      moods: params.moods,
+      moduleContext: params.moduleContext,
+      rollingSummary: params.rollingSummary,
+    });
+    const tools = getLiveToolDeclarations(params.agent);
+
+    const alphaClient = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1alpha' } });
+    const expireTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    const newSessionExpireTime = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+
+    // Pure Gemini Live ephemeral token (no Simli overhead -> ~2x faster connect & handoffs!)
+    const tokenRes = await alphaClient.authTokens.create({
+      config: {
+        uses: 2,
+        expireTime,
+        newSessionExpireTime,
+        liveConnectConstraints: {
+          model: model.startsWith('models/') ? model : `models/${model}`,
+          config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: {
+              languageCode: 'en-US',
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
+              },
+            },
+            enableAffectiveDialog: true,
+            realtimeInputConfig: {
+              automaticActivityDetection: {
+                disabled: true,
+              },
+            },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            contextWindowCompression: { slidingWindow: {} },
+            sessionResumption: {},
+            systemInstruction,
+            tools: [{ functionDeclarations: tools }],
+          },
+        },
+      },
+    });
+
+    if (!tokenRes?.name) {
+      return { success: false, error: 'Failed to mint Gemini Live ephemeral token.' };
+    }
+
+    return {
+      success: true,
+      bootstrap: {
+        token: tokenRes.name,
+        model,
+        voiceName,
+        systemInstruction,
+        tools,
+        agent: params.agent,
+      },
+    };
+  } catch (error: any) {
+    console.error('[createLiveSessionAction] Error:', error?.message || error);
+    return { success: false, error: error?.message || 'Failed to bootstrap Gemini Live session.' };
+  }
+}
+
+// --- ACTION 19: EXECUTE BACKEND DECISION / RESUME TOOL FOR GEMINI LIVE (T3, T5, T6, E26) ---
+export async function executeLiveToolAction(payload: {
+  toolName: string;
+  args: Record<string, any>;
+  agent: LivePersonaAgent;
+  liveCode?: string;
+  language?: string;
+  panelSatisfaction?: Record<string, boolean>;
+  moods?: Record<string, any>;
+  cvTelemetry?: Record<string, any>;
+  transcript?: any[];
+  nodeId?: string;
+}) {
+  try {
+    const session = await auth();
+    const userId = session?.user?.id;
+    let candidateMemory: Record<string, any> = {
+      user_name: session?.user?.name || 'Candidate',
+    };
+    if (userId) {
+      const cachedMem = await getCachedCandidateMemory(userId);
+      if (cachedMem) candidateMemory = cachedMem;
+    }
+
+    const response = await fetch(`${BRAIN_URL}/api/live/tool`, {
+      method: 'POST',
+      headers: brainHeaders(),
+      body: JSON.stringify({
+        tool_name: payload.toolName,
+        args: payload.args || {},
+        agent: payload.agent,
+        live_code: payload.liveCode || '',
+        language: payload.language || 'python',
+        panel_satisfaction: payload.panelSatisfaction,
+        moods: payload.moods,
+        cv_telemetry: payload.cvTelemetry || {},
+        candidate_memory: candidateMemory,
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => response.statusText);
+      return { ok: false, error: `Backend tool error (${response.status}): ${detail.slice(0, 200)}` };
+    }
+
+    const result = await response.json();
+
+    // Persist InterviewSession row when interview finishes (fixes E26)
+    if (userId && result?.is_complete) {
+      try {
+        await prisma.interviewSession.create({
+          data: {
+            userId,
+            interviewType: 'TECHNICAL_BOSS',
+            transcript: payload.transcript || [],
+            finalScore: typeof result?.scorecard?.total_score === 'number' ? Math.round(result.scorecard.total_score) : null,
+            biometricTelemetry: {
+              ...(payload.cvTelemetry || {}),
+              moods: result?.moods || payload.moods || {},
+              panel_satisfaction: result?.panel_satisfaction || payload.panelSatisfaction || {},
+            },
+            summary: result?.reason || (result?.passed ? 'Panel interview passed.' : 'Panel interview concluded.'),
+            strengths: [],
+            weaknesses: [],
+          },
+        });
+      } catch (dbErr: any) {
+        console.warn('[executeLiveToolAction] Failed to persist InterviewSession:', dbErr?.message);
+      }
+    }
+
+    // Persist Diva node progression (fixes E05 / E12)
+    if (userId && payload.nodeId && payload.toolName === 'grade_node_assignment') {
+      try {
+        await prisma.codeSubmission.create({
+          data: {
+            userId,
+            nodeId: payload.nodeId,
+            codeWritten: payload.liveCode || '',
+            aiFeedback: result?.feedback || '',
+            score: result?.passed ? 95 : 40,
+            passed: Boolean(result?.passed),
+            executionLogs: { complexity: result?.actual_complexity || 'Unknown' },
+          },
+        });
+        if (result?.passed) {
+          await prisma.roadmapNode.update({
+            where: { id: payload.nodeId },
+            data: { status: 'CLEARED' },
+          });
+        }
+      } catch (dbErr: any) {
+        console.warn('[executeLiveToolAction] Failed to persist Diva grade:', dbErr?.message);
+      }
+    }
+
+    return result;
+  } catch (error: any) {
+    return { ok: false, error: error?.message || 'Live tool execution failed.' };
   }
 }

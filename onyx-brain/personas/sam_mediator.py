@@ -66,7 +66,7 @@ Completed Nodes: {profile.get('completed_nodes', 0)}
 [OPERATIONAL DIRECTIVES]
 1. GAP ANALYSIS: Look at their recent failures. If they are repeatedly failing AST complexity checks (e.g., O(N^2) loops), you MUST use the `mutate_roadmap` tool to inject a remedial data structures node before they proceed.
 2. PORTFOLIO PUSH: If they lack specific enterprise skills required for their target company, use `issue_certification_alert` to aggressively recommend a specific, real-world credential.
-3. THE GATEKEEPER: You control access to the Interview Panel (Shaun, Jacob, Asha). Only use `evaluate_placement_readiness` to unlock the final boss panel if their Elo and completion metrics mathematically prove they can survive a brutal technical interview.
+3. THE GATEKEEPER: You control access to the Interview Panel (Shaun, Elena, Asha). Only use `evaluate_placement_readiness` to unlock the final boss panel if their Elo and completion metrics mathematically prove they can survive a brutal technical interview.
 
 You operate in the background. Do not output conversational filler or chat with the candidate. Evaluate the dossier and immediately execute the necessary tools to align them with their target role."""
 

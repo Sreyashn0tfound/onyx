@@ -11,6 +11,7 @@ import { useRef, useState, Suspense } from 'react';
 // --- NEW AUTH IMPORT ---
 import { signIn } from 'next-auth/react';
 import { checkUserRoadmapAction } from '@/app/actions';
+import OnyxLogo from '@/app/components/OnyxLogo';
 
 // --- DRIFTING BACKGROUND SATELLITE ---
 const DriftingSatellite = () => {
@@ -103,12 +104,17 @@ export default function LoginPage() {
         </Canvas>
       </div>
 
+      {/* TOP-LEFT BRAND HEADER */}
+      <div className="absolute top-6 left-8 z-30">
+        <OnyxLogo size={36} subtitle="Auth Uplink" href="/welcome" />
+      </div>
+
       {/* --- THE GLASSMORPHIC TERMINAL --- */}
       <div className="relative z-10 w-full max-w-md px-6 md:mr-auto md:ml-[15%] animate-in fade-in slide-in-from-left-8 duration-1000">
         
         <div className="flex flex-col mb-10 text-left">
-          <div className="w-12 h-12 rounded-full bg-black/50 border border-white/10 flex items-center justify-center mb-6 shadow-[0_0_30px_rgba(10,132,255,0.3)]">
-            <div className="w-3 h-3 bg-[#0a84ff] rounded-full animate-pulse shadow-[0_0_15px_rgba(10,132,255,1)]"></div>
+          <div className="mb-5">
+            <OnyxLogo size={52} showWordmark={false} />
           </div>
           <h1 className="text-4xl font-bold tracking-tighter text-white mb-2">Vault Access</h1>
           <p className="text-xs font-mono tracking-widest uppercase text-[#86868b]">

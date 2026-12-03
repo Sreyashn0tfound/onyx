@@ -31,10 +31,16 @@ class ProfileParserService:
                 repos = repos_res.json() if repos_res.status_code == 200 else []
                 
                 languages = {}
+                repo_summaries = []
                 for repo in repos:
                     lang = repo.get("language")
                     if lang:
                         languages[lang] = languages.get(lang, 0) + 1
+                    rname = repo.get("name")
+                    rdesc = (repo.get("description") or "").strip()
+                    if rname:
+                        tag = f" ({lang})" if lang else ""
+                        repo_summaries.append(f"{rname}{tag}: {rdesc[:90]}" if rdesc else f"{rname}{tag}")
                         
             return {
                 "status": "success",
@@ -42,8 +48,9 @@ class ProfileParserService:
                     "username": username,
                     "public_repos": user_data.get("public_repos", 0),
                     "followers": user_data.get("followers", 0),
-                    "top_languages": sorted(languages, key=languages.get, reverse=True)[:3],
-                    "recent_active_repos": len(repos)
+                    "top_languages": sorted(languages, key=languages.get, reverse=True)[:4],
+                    "recent_active_repos": len(repos),
+                    "repo_summaries": repo_summaries[:6],
                 }
             }
         except Exception as e:

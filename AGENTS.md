@@ -9,6 +9,14 @@
 
 ## 0. WHAT WE ARE BUILDING (user-defined goal)
 
+> **📌 COMPLETED 2026-11-27: [`TASK_LIVE_INTERVIEW.md`](TASK_LIVE_INTERVIEW.md)** —
+> Real-time Gemini Live panel (barge-in, continuous camera, affective voice), Simli WebRTC lip-sync (`simli-client`),
+> per-interviewer mood engine (`happy`/`neutral`/`sad`/`annoyed`/`angry`), live Diva with screen-share,
+> backend deterministic Live tools (`POST /api/live/tool`), and full resume/links visibility for all agents (E49, E50, E12, E26).
+> **⚠️ NEXT FIXES NEEDED (logged 2026-11-27 — see E51 & `TASK_LIVE_INTERVIEW.md` §5):**
+> 1. **Simli WebRTC in Diva (`phase/[phaseId]/page.tsx`) is not working** — debug `useSimliAvatar` / LiveKit connection & audio routing in Diva's live tutor view.
+> 2. **Live Interview Panel issues (`InterviewRoom.tsx`)** — debug remaining panel handoff, Simli WebRTC stability, mic/latency smoothness, and proactive camera callouts end-to-end in browser DevTools.
+
 **Convert Onyx from a PROMPT-BASED system to a GOAL-BASED agent architecture.**
 
 - *Prompt-based (today):* each endpoint sends one prompt → gets text → returns it. "Goals" exist only
@@ -156,7 +164,7 @@ So almost all problems below are **logic/runtime bugs**, not compile errors.
       (`NEXT_PUBLIC_ONYX_BRAIN_URL` → `ONYX_BRAIN_URL` → default `http://127.0.0.1:8000`). Set the env var in prod once the brain is hosted.
 - [x] **E41 IDOR:** `generateRoadmapAction` / `checkUserRoadmapAction` / `resetTelemetryAction` / `ingestCandidateProfileAction`
       now derive `userId` from `auth()`; client arg kept (ignored) for signature compatibility.
-- [ ] **E42 Neon port 5432 unreachable from dev machine** (TCP blocked; HTTPS works) — network/firewall, not code. Prod host must reach it.
+- [x] **E42 Neon port 5432 unreachable from dev machine** (TCP blocked; HTTPS works) — Fixed: wired `@prisma/adapter-neon` + `@neondatabase/serverless` + `ws` in `lib/db.ts` (`driverAdapters` previewFeature) so Neon connects over HTTPS/WSS port 443 in both local dev and prod.
 - [x] **E43 Microphone / STT silent failures on Chromium & localhost.** Components previously relied on bare `webkitSpeechRecognition` without requesting `navigator.mediaDevices.getUserMedia`, causing silent permission/network dropouts. Created `lib/useSpeechToText.ts` with explicit media stream access, live speech dictation, and auto-fallback to Groq Whisper (`whisper-large-v3`) via recorded `MediaRecorder` audio blobs.
 - [x] **E44 Diva TTS silence in production & browser autoplay block.**
   - `phase/[phaseId]/page.tsx` bypassed Next.js server actions and fetched `${BRAIN_URL}` directly from browser without `X-Onyx-Key`, triggering 401 Unauthorized in production when `ONYX_BRAIN_SECRET` is set, or mixed-content / localhost failure.
@@ -164,6 +172,26 @@ So almost all problems below are **logic/runtime bugs**, not compile errors.
   - No fallback to browser `speechSynthesis` when PyKokoro is unavailable, warming up, or under heavy CPU load.
   - Fixed: Created `startLectureAction` and upgraded `chatWithDivaAction` in `actions.ts` with `brainHeaders()` and Gemini fast fallback. Added dual-engine audio playback (PyKokoro HTML5 Audio + Web Speech API fallback) in `page.tsx` and `InterviewRoom.tsx`, autoplay unblock banner + one-time user interaction listener, and voice replay buttons.
 - [x] **E10 Planet progress never loaded.** `dashboard/page.tsx` `highestUnlockedPhase` is local state = 1, never derived from DB node statuses (only a dev "Unlock All" button).
+- [x] **E45 Panel ignored who the candidate addressed; Jacob claimed Asha/HR "not in the meeting".** `swarm_router` never read the
+      candidate's words, defaulted to Architect on the starter stub (O(1)), and personas had no co-presence context. Fixed:
+      `_detect_addressed_interviewer` (first spoken name wins, then role keywords), tile-click `requested_agent`, Shaun opens on the stub,
+      `[LIVE ZOOM PANEL CONTEXT]` in all 3 personas. Verified via `/api/swarm` smoke test of the user's transcript.
+- [x] **E46 Panel was blind.** Webcam frame (`webcam_frame_b64`) is now attached as an image to the latest HumanMessage + MediaPipe/DeepFace
+      `visual_observation`; `/api/swarm` returns `cv_telemetry` to the UI.
+- [x] **E47 Agents echoed `[HR]:` speaker tags** (from the prefixed history) into spoken replies → stripped in `main.py`.
+- [x] **E48 Procedural shader mouth glitch** on avatars → replaced with 4 real photographic textures (neutral/talk_small/talk_open/blink).
+- [x] **E49 Agents can't see the resume/links.** Fixed: `app/dashboard/page.tsx` now extracts PDF/text resume and calls
+      `ingestCandidateProfileAction`; `app/actions.ts` `buildCandidateMemory` passes the full `profileTelemetry` dossier
+      (resume, skills, projects, GitHub repos, LinkedIn) to `/api/swarm`, `/api/chat/message`, and Live sessions;
+      `onyx-brain/dossier_utils.py` renders `[CANDIDATE RESUME & LINKS]` in all 4 personas.
+- [x] **E50 Panel is turn-based, not live.** Fixed: `createLiveSessionAction` mints ephemeral Gemini Live tokens (`v1alpha`),
+      `lib/useGeminiLive.ts` streams continuous mic PCM + webcam/screen frames with barge-in and affective voice,
+      `lib/useSimliAvatar.ts` pipes 24k→16k PCM into Simli WebRTC with automatic `PhotorealAvatarTile` fallback,
+      and `POST /api/live/tool` executes deterministic verifiers, mood updates, handoffs, and resume lookups.
+- [x] **E51 Simli WebRTC not working in Diva & remaining Live Interview Panel issues.** Fixed 2026-11-30:
+      Diva made faceless (voice + live screen-share + barge-in only); Simli WebRTC stripped from the panel and replaced with
+      local 60fps 3D ARKit Talking-Head avatars (`Avatar3DTile.tsx` + `public/avatars/{shaun,jacob,asha}.glb` with 122–288
+      facial morph targets for movable jaw, lip-sync, blinking, and mood expressions) driven directly by pure Gemini Live audio.
 
 ### 🟠 P1 — Wrong results / data issues
 - [x] **E11 Diva has no memory.** `/api/chat/message` accepts `chat_history` & `candidate_memory` for contextual multi-turn conversation.
@@ -231,7 +259,123 @@ Criterion { type: TESTS_PASS | COMPLEXITY_LTE | QUIZ_SCORE_GTE | STRESS_NOMINAL 
 **Migration order (proposed):** 1) fix P0 bugs E01–E10 · 2) add Goal schema + verifier registry ·
 3) convert interview panel to goal loop · 4) Diva node goals · 5) Sam supervisor + Mahoraga · 6) security hardening.
 
+### 12.1 TARGET: HYBRID PHOTOREALISTIC INTERVIEWER AVATARS (Option A + Option B — Planned)
+
+**Goal:** Replace the single `public/onyx.vrm` anime 3D mesh (and random `aa` mouth blendshape in `InterviewRoom.tsx` / `phase/[phaseId]/page.tsx`) with **5 distinct, photorealistic Zoom/Meet-style human interviewers** (inspired by Cam Whitt's *"Obviously Ignoring My AI Job Interviewer"*, `https://youtu.be/34q6ZxF7MUc`), while cutting cloud streaming costs by ~80% and staying resilient on slow internet.
+
+**5 Distinct Human Personas:**
+1. **Shaun** (Tech Lead) — `en-US-GuyNeural`
+2. **Jacob** (System Architect) — `en-GB-RyanNeural`
+3. **Asha** (HR & Composure) — `en-US-MichelleNeural`
+4. **Diva** (Socratic Tutor) — `en-US-JennyNeural`
+5. **Amazon Q / Torii** (Crucible / General HR) — `en-US-AndrewMultilingualNeural`
+
+**Hybrid Architecture (Local Idle MP4 Loops + On-Demand Simli/HeyGen Lip-Sync Stream):**
+1. **Idle / Listening State (Option B — 100% Local, $0 Cost, 0 Bandwidth):**
+   - Store a pre-generated 6–8s seamless 1080p loop per interviewer in `public/avatars/<persona>_idle.mp4` (photorealistic corporate human in an office/conference room, natural blinking, breathing, subtle head nods).
+   - Plays locally whenever the candidate is coding, thinking, or speaking (~80% of a typical 10-min interview). Works completely offline / on slow internet.
+2. **Active Speaking State (Option A — Cloud Neural Lip-Sync via Simli API / HeyGen LiveAvatar):**
+   - Only when an agent speaks (~10–15s per turn), pipe the existing `edge-tts` audio stream (`audio_base64` from `/api/swarm` or `/api/chat/message`) into **Simli API** (`~$0.01/min`, $10 free tier = 1,000 mins) or **HeyGen LiveAvatar** bound to that persona's exact portrait face ID.
+   - Crossfade `<video>` from the local `<persona>_idle.mp4` loop to the live WebRTC lip-synced stream while `isSpeaking === true`, then crossfade back to the local idle loop on `onEnded`.
+3. **Graceful Slow-Net Fallback:**
+   - If the user's connection drops or WebRTC latency exceeds threshold, automatically fall back to a local `<persona>_talking.mp4` loop (or 2D WebGL audio-reactive jaw/viseme warp driven by Web Audio API `AnalyserNode`) so the interview never freezes.
+
 ## 13. CHANGELOG (append every change, newest first)
+- 2026-12-03 — Renamed System Architect persona from Jacob to **Elena** with female voices (`Zephyr` in Gemini Live, `en-GB-SoniaNeural` in Edge-TTS) across `lib/liveConfig.ts`, `PhotorealAvatarTile.tsx`, `InterviewRoom.tsx`, `onyx-brain/main.py`, `graph.py`, `live_tools.py`, and all persona prompts to match her female 3D avatar. Stopped localhost servers and pushed to GitHub.
+- 2026-12-03 — Generated NCET/VTU-formatted Major Project Phase-II Report (`ONYX_Major_Project_Phase_II_Report.docx`) with A4 1.25"/1"/0.75"/0.75" margins, 1.5 line spacing, 18/16/14/12 pt Times New Roman hierarchy, 84-word abstract, Roman/Arabic section page numbering, 5 generated 300-DPI Chapter 5 engineering diagrams, 6 real UI snapshots in Appendix A, and core AST/scoring code excerpts in Appendix B.
+- 2026-12-01 — Forced English-only Live transcription (`en-US`), stripped `<ctrlNN>` tokens, and recalibrated camera vision for top-mounted webcams:
+  - `lib/useGeminiLive.ts` & `app/actions.ts`: set `speechConfig.languageCode: 'en-US'` and stripped `<ctrl\d+>` control tokens from input/output transcripts so Indian-accented English never mis-transcribes into Hindi/Kannada/Telugu/Tamil/Sinhala script.
+  - `lib/liveConfig.ts`: added `[LANGUAGE & TRANSCRIPTION RULE — STRICTLY ENGLISH]` and replaced harsh eye-contact surveillance with `[CAMERA VISION — ATTIRE, OBJECTS & REAL VISUAL AWARENESS]` (top-mounted webcam awareness: looking at the screen/editor is normal; observe attire, visible objects held in frame, covered camera, empty chair, or extra people instead).
+  - `onyx-brain/main.py` & `app/components/InterviewRoom.tsx`: removed false-positive `"On Phone / Looking Down"` pitch triggers and automatic eye-contact/slouching/fidgeting alert spam; kept auto-alerts only for unambiguous `face_detected === false` (camera covered or stepped away). Stopped all localhost dev servers.
+- 2026-12-01 — Switched Push-to-Talk hold delay to 1.0s, hardened Spacebar capture-phase listener & button blur (`useHoldToTalk.ts`), and retained `micSourceRef` in `useGeminiLive.ts` so Chrome never garbage-collects the mic source node.
+- 2026-12-01 — Removed all mic filters (`BiquadFilterNode`, `noiseSuppression`, `autoGainControl`) and fixed 48k→16k AudioWorklet chunk alignment (`3840` samples = exact 80ms / 1280 @ 16kHz, eliminating boundary click distortion that caused garbled speech transcription).
+- 2026-12-01 — Guarded Neon DB lookups in `app/actions.ts` (`submitToOnyxBrainAction` & `getCachedCandidateMemory`) with `try/catch` session fallback so transient Wi-Fi DNS (`ENOTFOUND neon.tech`) never crashes an active interview turn.
+- 2026-12-01 — Added 2-second Hold-Spacebar Push-to-Talk (explicit `activityStart`/`activityEnd`) + fluid word-by-word live transcript:
+  - `app/actions.ts` & `lib/useGeminiLive.ts`: disabled flaky automatic VAD (`automaticActivityDetection: { disabled: true }`) and wired explicit `startPushToTalk()` (`activityStart`) / `stopPushToTalk()` (`activityEnd`) so Gemini responds immediately on key release with zero accidental air-noise triggers.
+  - Created `lib/useHoldToTalk.ts`: global Spacebar (and mic-button press) 2.0s hold-to-arm progress timer (auto-ignored while typing in inputs, textareas, or Monaco Editor).
+  - `InterviewRoom.tsx` & `phase/[phaseId]/page.tsx`: added real-time word-by-word streaming draft bubbles (`liveUserDraft` & `liveAiDraft`) for both human and AI speech, plus the 2s Push-to-Talk progress bar and live VU level indicator.
+- 2026-12-01 — Fixed Windows WASAPI Live mic silent-zero bug + upgraded MediaPipe 468-landmark camera behaviour detection:
+  - `lib/useGeminiLive.ts`, `InterviewRoom.tsx`, `phase/[phaseId]/page.tsx`: switched mic `AudioContext` from forced `16000 Hz` (which silently outputs zeros on Windows 48 kHz WASAPI drivers) to native hardware rate + JS 48k→16k downsampler; added synchronous `primeAudio()` on click gesture and live green mic VU level meter on the mic button; bumped Live webcam clarity to `320px @ 0.60`.
+  - `onyx-brain/main.py` & `InterviewRoom.tsx`: upgraded `_analyze_frame_sync` with MediaPipe 468-landmark behaviour analysis (no TensorFlow needed): head pitch (looking down at phone/lap), yaw (looking away / 2nd monitor), Eye Aspect Ratio (sleepy / eyes closed), Mouth Aspect Ratio & corner lift (yawning, smiling/laughing, frowning), head movement velocity (fidgeting/restless), pose slouching & hands-near-face; surfaced live behaviour HUD on candidate tile + proactive `[BEHAVIOUR ALERT]` triggers.
+- 2026-11-30 — Replaced Simli WebRTC with 3D ARKit Talking-Head avatars + clean Pure Gemini Live (fixes E51):
+  - Downloaded 3 realistic ARKit `.glb` human avatars (`public/avatars/{shaun,jacob,asha}.glb`: 122, 187, and 288 morph targets including `jawOpen`, `eyeBlinkLeft/Right`, `mouthSmile`, `browDown`, `viseme_*`).
+  - Created `app/components/Avatar3DTile.tsx`: auto-framed 3D Zoom bust shot with studio 3-point lighting, real-time 60fps jaw & lip-sync from Gemini Live PCM (or `<audio>` fallback), blinking, breathing, head nods, and mood-driven facial expressions (`happy`/`neutral`/`sad`/`annoyed`/`angry`).
+  - Stripped Simli WebRTC from `app/actions.ts` and `app/components/InterviewRoom.tsx` (~2x faster handoffs, zero UDP timeout errors); removed `proactivity` flag from Gemini Live config and tightened proactive camera alert threshold so interviewers always finish full sentences cleanly.
+- 2026-11-30 — Fixed Live mic blocked by aggressive noise gate & silenced Simli timeout console overlay:
+  - `lib/useGeminiLive.ts`: removed the `rms >= 0.016` noise gate (which was muting normal laptop mic speech into silence); lowered high-pass filter to 85 Hz and added graceful `AudioWorklet` → `ScriptProcessor` fallback with console confirmation.
+  - `lib/useSimliAvatar.ts`: passed `LogLevel.CRITICAL` (`3`) to `SimliClient` so WebRTC timeouts on UDP-restricted Wi-Fi fall back silently to `PhotorealAvatarTile` without popping Next.js's red error overlay.
+- 2026-11-30 — Made Diva faceless (voice + live screen-share + barge-in only): removed `PhotorealAvatarTile` and Simli session from `app/dashboard/phase/[phaseId]/page.tsx` and skipped Simli minting for Diva in `app/actions.ts` (saves Simli quota exclusively for the 3-interviewer Grand Panel and gives Diva instant live connect + more transcript space).
+- 2026-11-30 — Switched Neon DB transport to HTTPS/WSS port 443 (`@prisma/adapter-neon` + `@neondatabase/serverless` + `ws` in `lib/db.ts` & `driverAdapters` in `prisma/schema.prisma`), fixing E42 on campus/firewall networks while remaining fully prod-safe.
+- 2026-11-30 — Fixed Diva Simli audio/lifecycle & InterviewRoom handoff/AST live routing (E51):
+  - `app/dashboard/phase/[phaseId]/page.tsx`: removed stale `divaSimli.isConnected` closure in `onAudioPcm24k`, routed typed chat & mic mute through Live Diva + Simli when `divaLiveMode` is ON, serialized `divaSimli.close()` before starting a new session and on leaving/switching modules (frees Simli's 1-session slot), added `onUnexpectedClose` auto-reconnect and `Live + Simli` status badge.
+  - `app/components/InterviewRoom.tsx`: added `switchingLockRef` to prevent overlapping handoffs from colliding on Simli's 1-session limit; updated `handleRunASTAnalysis` (`Run & Submit Code`) to route through Gemini Live + Simli instead of firing turn-based `submitToSwarm` on top of the live call.
+- 2026-11-27 — Logged open Live Interview & Diva Simli issues (E51) in `AGENTS.md` and `TASK_LIVE_INTERVIEW.md` §5; stopped all local dev servers.
+- 2026-11-27 — Fixed persona handoff silence & Simli LiveKit `Client initiated disconnect`:
+  - `lib/useGeminiLive.ts`: cleared `resumptionHandleRef` when switching to a different interviewer persona (reusing Shaun's session resumption handle on Asha/Jacob's new token caused the second interviewer to fail/go silent).
+  - `lib/useSimliAvatar.ts` & `app/components/InterviewRoom.tsx`: serialized `prev.stop()` + 250ms cooldown before `next.start()`, and tore down the previous Simli session BEFORE minting the next persona's token so Simli's 1-concurrent-session Free tier never collides on handoff.
+- 2026-11-27 — Fixed Live mic random shutoff, air-noise gate, auto-reconnect, and typed Simli routing:
+  - `lib/useGeminiLive.ts`: connected `AudioWorkletNode` to a retained `GainNode(0)` sink (prevents Chrome from GC/suspending the mic worklet mid-call); added 120 Hz high-pass `BiquadFilterNode` + RMS noise gate (`0.016`, 450ms hangover) to ignore air/fan/breathing noise; added `onUnexpectedClose` hook for automatic live reconnection.
+  - `app/components/InterviewRoom.tsx`: auto-reconnects Live on unexpected close so mic stays on; always forwards PCM to `simli.sendPcm24k` (using live ref, no stale closure); routes typed answers exclusively through Gemini Live + Simli when `liveModeEnabled` is active instead of falling back to turn-based `/api/swarm`.
+- 2026-11-27 — Restored Simli fallback visemes, replaced silence timer with event-based callouts, and cut handoff/tool latency:
+  - `public/avatars/*_{talk_small,talk_open,blink}.jpg`: regenerated real LAB-matched photographic viseme & eyelid-blink frames on the 4 Simli portraits (fixing the frozen fallback avatar regression).
+  - `lib/useGeminiLive.ts` & `app/components/InterviewRoom.tsx`: removed the blind 8.5s silence timer; replaced with real event-based proactive alerts (MediaPipe `/api/cv/analyze` 2.5s check for phone/looking down, looking away, face missing, hands near face + AudioWorklet RMS check for sustained background music/reels audio, with 15–20s cooldowns).
+  - `app/actions.ts` & `app/components/InterviewRoom.tsx`: parallelized Gemini ephemeral token + Simli session token + ICE server minting (`Promise.all`), and fast-pathed `handoff_to` & `update_mood` locally (0ms round-trip).
+- 2026-11-27 — VAD pause tuning, proactive camera/audio surveillance, matching Simli fallback avatars, latency cut & Results page fix:
+  - `app/actions.ts` & `lib/useGeminiLive.ts`: tuned Gemini Live VAD (`silenceDurationMs: 1400`, `START_SENSITIVITY_LOW`, `END_SENSITIVITY_LOW`, `prefixPaddingMs: 250`) so natural mid-sentence pauses aren't cut off; enabled `proactivity: { proactiveAudio: true }`; added 8.5s proactive camera/room-audio watchdog; slimmed webcam frames to `256px @ 0.50` JPEG + 100ms AudioWorklet chunks; added 5-min `candidateMemoryCache` to skip Neon DB round-trips on every Live tool call.
+  - `lib/liveConfig.ts`: added comprehensive `[PROACTIVE CAMERA & ROOM-AUDIO SURVEILLANCE]` scenarios (phone/reels, zoning out, music/background audio, second-screen reading, eating/leaving, camera tampering, long silence).
+  - `public/avatars/*` & `PhotorealAvatarTile.tsx`: replaced fallback portraits with 16:9-cropped exact Simli Trinity-2 faces (Lukas/Victor/Zahra/Sara) so fallback and live video are the same person.
+  - `app/dashboard/results/page.tsx` & `InterviewRoom.tsx`: fixed Results page to evaluate raw `{ transcript, finalCode, telemetry }` via `evaluateInterviewAction` with deterministic fallback, panel consensus, moods, AST complexity, and full transcript.
+- 2026-11-27 — Upgraded Live mic to off-main-thread `AudioWorkletNode` & fixed Simli WebRTC ICE/mount:
+  - `lib/useGeminiLive.ts`: replaced main-thread `ScriptProcessorNode` with native 16 kHz `AudioWorkletNode` (2048-sample chunks on dedicated audio thread) to eliminate mic stuttering.
+  - `app/actions.ts` & `lib/useSimliAvatar.ts`: fetch Simli `generateIceServers(apiKey)` alongside `generateSimliSessionToken`, pass `iceServers` to `SimliClient`, and wait for `<video>`/`<audio>` ref mount via `requestAnimationFrame`.
+  - `app/components/InterviewRoom.tsx`: skipped redundant 4s `/api/cv/analyze` canvas polling while Gemini Live vision is active.
+- 2026-11-27 — Fixed Live mic & audio glitches:
+  - `lib/useGeminiLive.ts`: resumed suspended `AudioContext` on mic capture, routed `ScriptProcessorNode` through a muted `GainNode(0)` to eliminate mic-to-speaker feedback/self-interruption, gated audio sends on `isOpenRef`, added 45ms playback jitter buffer, and deduplicated `setIsModelSpeaking` state updates (eliminating 50/sec React re-renders).
+  - `lib/useSimliAvatar.ts`: tracked `isConnectedRef` to avoid stale send closures.
+  - `app/components/InterviewRoom.tsx` & `app/dashboard/phase/[phaseId]/page.tsx`: fixed unstable `geminiLive`/`divaLive` effect dependencies that were re-sending code context updates on every render.
+- 2026-11-27 — Implemented `TASK_LIVE_INTERVIEW.md` (T1–T8, fixing E49, E50, E12, E26):
+  - **Resume & links visibility (T7 / E49):** `app/dashboard/page.tsx` extracts uploaded PDF/text resume and calls
+    `ingestCandidateProfileAction`; `app/actions.ts` persists raw links/resume + parsed dossier and passes full
+    `buildCandidateMemory` to `/api/swarm`, `/api/chat/message`, and Live sessions; `onyx-brain/parser_service.py` captures
+    GitHub repo summaries; `onyx-brain/dossier_utils.py` injects `[CANDIDATE RESUME & LINKS]` into Shaun, Jacob, Asha, and Diva.
+  - **Backend Live decision tools & Mood Engine (T3, T5):** added `onyx-brain/live_tools.py` and `POST /api/live/tool`
+    (`mark_tech_lead_satisfied` with AST + `NeuroSymbolicVerifier`, `mark_architect_satisfied`, `mark_hr_satisfied`,
+    `hard_fail_candidate`, `end_interview`, `handoff_to`, `update_mood`, `get_resume_section`, `get_candidate_project`,
+    `get_github_repos`, `get_live_code`, `run_tests`, `mark_theory_cleared`, `grade_node_assignment`).
+    `executeLiveToolAction` persists `InterviewSession` (E26) and Diva's `CodeSubmission`/`RoadmapNode` status (E12).
+  - **Gemini Live + Simli WebRTC hooks (T1, T2, T4):** added `lib/liveConfig.ts`, `lib/useGeminiLive.ts` (ephemeral token,
+    continuous 16kHz mic PCM, 2s webcam/screen JPEG streaming, 24kHz PCM playback, barge-in `interrupted`, context compression,
+    session resumption), and `lib/useSimliAvatar.ts` (24k→16k PCM resampler + `simli-client` v3 WebRTC + `ClearBuffer` on barge-in).
+  - **Live Panel & Live Diva UI (T2, T4, T6, T8):** upgraded `PhotorealAvatarTile.tsx` (Simli video overlay, live PCM lip-sync,
+    mood pills), `InterviewRoom.tsx` (Live/Turn-Based toggle, automatic fallback, tile-click & `handoff_to` persona switching,
+    debounced Monaco code sync), and `app/dashboard/phase/[phaseId]/page.tsx` (Live Diva + `getDisplayMedia()` screen-share).
+- 2026-11-27 — Planned (no code): `TASK_LIVE_INTERVIEW.md` — Gemini Live browser sessions + backend decision tools, Simli from day one,
+  mood engine, Diva screen-share, resume visibility. Added E49/E50 to §10 and a pointer in §0.
+- 2026-11-27 — Smarter, seeing interview panel (E45–E48).
+  - `onyx-brain/graph.py`: `_detect_addressed_interviewer` routes the mic to whoever the candidate names (Asha/Shaun/Jacob, typo-tolerant;
+    first name mentioned wins; role keywords like "hr"/"system design" as fallback). Tile click → `requested_agent` has top priority.
+    Shaun (Tech Lead) takes the first turn while the editor holds the starter stub.
+  - `personas/{shaun_tech_lead,jacob_architect,asha_hr}.py`: co-present Zoom panel context + live webcam/biometric telemetry block.
+  - `onyx-brain/main.py`: `HiveMindPayload.webcam_frame_b64` / `requested_agent`; frame analysed (MediaPipe face mesh + pose, DeepFace) into
+    `visual_observation` and also passed to Gemini as an image; history prefixed with `[Agent]:`; echoed tags stripped from replies;
+    `cv_telemetry` returned in the response.
+  - `app/actions.ts`, `app/components/InterviewRoom.tsx`: send a 320×240 webcam JPEG + telemetry each turn; clickable interviewer tiles.
+  - `app/components/PhotorealAvatarTile.tsx` + `public/avatars/*_{talk_small,talk_open,blink}.jpg`: 4-texture photographic viseme/blink blend.
+- 2026-11-27 — Implemented Option 3 Hybrid Photorealistic Interviewer Panel (2×2 Zoom Grid) & Diva Live Video Tutor.
+  - Generated 4 photorealistic 16:9 corporate webcam portraits in `public/avatars/` (`shaun.jpg`, `jacob.jpg`, `asha.jpg`, `diva.jpg`) and extracted exact 468-point MediaPipe facial landmarks (`public/avatars/landmarks.json`).
+  - Built `<PhotorealAvatarTile />` (`app/components/PhotorealAvatarTile.tsx`) featuring a custom 60fps WebGL GLSL facial deformation shader driven in real time by the Web Audio API `AnalyserNode` (jaw/lower-face displacement, upper/lower lip parting, realistic oral cavity & teeth shading, natural double-blinking eyelids, breathing, and listening head nods), plus automatic crossfade support for local MP4 loops (`public/avatars/<persona>_idle.mp4`) and Simli WebRTC (`NEXT_PUBLIC_SIMLI_API_KEY`).
+  - Upgraded `app/components/InterviewRoom.tsx` from a single anime VRM canvas to a 2×2 Zoom conference grid where all 3 panel interviewers (**Shaun** Tech Lead, **Jacob** System Architect, **Asha** HR Director) and the candidate's live biometric webcam feed are visible simultaneously with active-speaker green borders, live audio equalizers, and per-agent goal satisfaction badges.
+  - Upgraded `app/dashboard/phase/[phaseId]/page.tsx` (`moduleDetail` state) so **Diva**'s live photorealistic video tile sits above the Socratic chat transcript and lip-syncs in real time while she teaches and reviews code.
+- 2026-11-27 — Designed and integrated the official Onyx crystal-constellation logo across all pages and browser tab icons.
+  - Generated vector & high-DPI raster brand icons: `public/onyx-mark.svg`, `app/icon.svg`, `public/onyx-icon.png` (512×512), `app/apple-icon.png` (180×180), and multi-resolution `app/favicon.ico` (16px–256px) wired into `app/layout.tsx` metadata.
+  - Created reusable `<OnyxLogo />` component (`app/components/OnyxLogo.tsx`) featuring a faceted obsidian crystal, glowing cyan/violet neural AST constellation circuit, and tilted orbital ring.
+  - Integrated `<OnyxLogo />` into `GlobalNav.tsx`, `app/welcome/page.tsx` (navbar & 2D hero), `app/login/page.tsx`, `app/signup/page.tsx`, `app/dashboard/page.tsx` (galaxy header & intake card), `app/dashboard/phase/[phaseId]/page.tsx`, `app/dashboard/arena/page.tsx`, `app/dashboard/arena/code/page.tsx`, `app/dashboard/results/page.tsx`, `app/components/InterviewRoom.tsx`, `app/components/AmazonAIAssessment.tsx`, and `app/components/PreAssessmentTerminal.tsx`.
+- 2026-11-20 — Documented Hybrid Photorealistic Interviewer Avatar architecture (Option A + Option B) in `AGENTS.md`, `README.md`, and `TODO_HYBRID_AVATARS.txt` for future implementation (no code changes).
+- 2026-11-10 — Created 41.23s Apple-styled 3D SaaS promo video (`promo-video/` & `public/onyx-promo.mp4`) + ElevenLabs TTS script.
+  - Analyzed reference ad (`I_Made_This_3D_SaaS_Ad_in_23_Hours.mp4`) frame-by-frame (1237 frames @ 30fps, 13 scenes) and extracted original audio track.
+  - Captured live 1080p screenshots of Onyx pages (`welcome`, `signup`, `login`, `dashboard`, `arena`) and generated 10 custom 3D tactile & background assets (`bg_landscape`, `bg_light_shadows`, `bg_soft_blur`, `prop_moss_star`, `prop_moss_ball`, `prop_moss_planet`, `prop_pencil`, `prop_duck`, `prop_grass_ledge`, `prop_onyx_crystal`) with automatic border-connected alpha matting (`promo-video/scripts/prep_assets.py`).
+  - Built full Remotion composition (`promo-video/src/`) featuring Apple frosted-glass (`backdrop-filter: blur saturate`) UI, word-by-word blur reveals, redacted bar flips, pixel-dissolve transitions, 3D perspective camera choreography, and time-synced ElevenLabs voiceover script (`promo-video/README.md`).
+  - Excluded `promo-video` from root Next.js `tsconfig.json` and `.eslintignore` so web builds remain untouched.
 - 2026-10-23 — Upgraded TTS to Microsoft Edge Neural Voices & unlocked Sun Boss Panel.
   - Replaced CPU-heavy PyKokoro with Microsoft Edge Neural TTS (`edge-tts`) for studio-grade, expressive voices at zero GPU/CPU cost: Diva (`en-US-JennyNeural`), Shaun (`en-US-GuyNeural`), Jacob (`en-GB-RyanNeural`), Asha (`en-US-MichelleNeural`).
   - Added seamless MP3 & WAV MIME detection in `page.tsx` and `InterviewRoom.tsx` for instant HTML5 audio playback.

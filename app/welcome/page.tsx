@@ -7,6 +7,7 @@ import { OrbitControls, Stars, Float, useProgress } from '@react-three/drei';
 import { EffectComposer, Bloom, Vignette } from '@react-three/postprocessing';
 import { Suspense, useState, useRef } from 'react';
 import { Station } from '../components/Station'; 
+import OnyxLogo from '../components/OnyxLogo';
 
 // --- GLOBAL AUDIO UTILITY ---
 const playUI_SFX = (soundName: string) => {
@@ -124,7 +125,9 @@ export default function WelcomePage() {
         {isSimpleMode ? (
           // 🔥 2D PERFORMANCE FALLBACK UI
           <div className="w-full h-full flex flex-col items-center justify-center bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-slate-900 via-black to-black animate-in fade-in duration-1000">
-            <div className="w-3 h-3 rounded-full bg-[#0a84ff] shadow-[0_0_20px_rgba(10,132,255,1)] animate-pulse mb-6"></div>
+            <div className="mb-6">
+              <OnyxLogo size={76} showWordmark={false} />
+            </div>
             <h1 className="text-6xl font-bold tracking-tighter text-white mb-4 uppercase">Onyx Core</h1>
             <p className="text-[#a1a1a6] font-mono text-sm tracking-[0.2em] uppercase mb-12">Orbital Command // 2D Uplink Active</p>
             
@@ -217,9 +220,8 @@ export default function WelcomePage() {
       {/* TOP NAVIGATION & CONTROLS UI */}
       <div className={`transition-opacity duration-700 ${activeNode || isEnteringVault ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
         <nav className="absolute top-0 w-full z-50 px-8 py-6 flex justify-between items-center bg-gradient-to-b from-black/80 to-transparent pointer-events-none">
-          <div className="font-bold text-2xl tracking-tighter text-white flex items-center gap-3 ml-0">
-            <div className="w-3 h-3 rounded-full bg-[#0a84ff] shadow-[0_0_15px_rgba(10,132,255,1)] animate-pulse hidden md:block"></div>
-            <span>Onyx.</span> <span className="text-[#86868b] font-normal text-sm tracking-widest uppercase ml-2 hidden md:block">| Orbital Command</span>
+          <div className="pointer-events-auto">
+            <OnyxLogo size={38} subtitle="Orbital Command" />
           </div>
           <div className="flex gap-6 items-center pointer-events-auto">
             <button onClick={handleLoginTransition} className="text-sm font-mono tracking-widest uppercase text-[#86868b] hover:text-white transition-colors">

@@ -17,6 +17,14 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Onyx | Protocol",
   description: "Bespoke technical gauntlet generation and FAANG placement pipeline.",
+  icons: {
+    icon: [
+      { url: "/onyx-mark.svg", type: "image/svg+xml" },
+      { url: "/onyx-icon.png", type: "image/png", sizes: "512x512" },
+    ],
+    shortcut: ["/onyx-icon.png"],
+    apple: [{ url: "/onyx-icon.png", sizes: "180x180", type: "image/png" }],
+  },
 };
 
 export default function RootLayout({

@@ -7,6 +7,7 @@ import Editor from '@monaco-editor/react';
 
 // Import actions
 import { generateArenaQuestionAction, gradeAssignmentAction } from '@/app/actions';
+import OnyxLogo from '@/app/components/OnyxLogo';
 
 export default function ArenaCodePage() {
   const router = useRouter();
@@ -107,9 +108,13 @@ export default function ArenaCodePage() {
 
       {/* TOP NAVBAR */}
       <div className="h-16 border-b border-white/10 bg-black/20 backdrop-blur-xl flex items-center justify-between px-6 shrink-0 relative z-20">
-        <button onClick={() => router.push('/dashboard/arena')} className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors text-sm font-mono uppercase tracking-widest">
-          <ChevronLeft size={16} /> Lobby
-        </button>
+        <div className="flex items-center gap-4">
+          <OnyxLogo size={30} href="/dashboard/arena" textClassName="text-xl" />
+          <div className="h-4 w-[1px] bg-white/15" />
+          <button onClick={() => router.push('/dashboard/arena')} className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors text-sm font-mono uppercase tracking-widest">
+            <ChevronLeft size={16} /> Lobby
+          </button>
+        </div>
         
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-full px-4 py-1.5">

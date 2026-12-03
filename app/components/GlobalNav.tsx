@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import { User, LogOut, Target, Activity, Bell, ChevronDown } from 'lucide-react';
+import OnyxLogo from './OnyxLogo';
 
 export default function GlobalNav() {
   const pathname = usePathname();
@@ -42,8 +43,11 @@ export default function GlobalNav() {
           onClick={() => setIsOpen(!isOpen)}
           className="flex items-center gap-3 bg-[#0a0a0a]/90 backdrop-blur-xl border border-white/10 p-2 pr-4 rounded-full shadow-2xl hover:border-white/30 transition-all"
         >
-          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#0a84ff] to-[#bf5af2] flex items-center justify-center text-xs font-bold text-white shadow-inner">
-            {initials}
+          <div className="relative flex items-center justify-center">
+            <OnyxLogo size={32} showWordmark={false} />
+            <span className="absolute -bottom-0.5 -right-0.5 bg-[#0a0a0a] border border-white/20 rounded-full px-1 text-[8px] font-mono font-bold text-cyan-300 leading-tight">
+              {initials}
+            </span>
           </div>
           <div className="flex flex-col items-start hidden sm:flex">
             <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-white leading-none">

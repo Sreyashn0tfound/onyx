@@ -16,7 +16,10 @@ import {
   Loader2, 
   CheckCircle, 
   XCircle, 
-  Send 
+  Send,
+  Monitor,
+  MonitorOff,
+  Radio
 } from 'lucide-react';
 import Editor from '@monaco-editor/react';
 
@@ -27,14 +30,19 @@ import * as THREE from 'three';
 
 import InterviewRoom from '@/app/components/InterviewRoom';
 import AmazonAIAssessment from '@/app/components/AmazonAIAssessment';
+import OnyxLogo from '@/app/components/OnyxLogo';
 import { 
   getUserRoadmapAction, 
   gradeAssignmentAction, 
   saveCodeSubmissionAction,
   startLectureAction,
-  chatWithDivaAction
+  chatWithDivaAction,
+  createLiveSessionAction,
+  executeLiveToolAction
 } from '@/app/actions';
 import { useSpeechToText } from '@/lib/useSpeechToText';
+import { useGeminiLive } from '@/lib/useGeminiLive';
+import { useHoldToTalk } from '@/lib/useHoldToTalk';
 
 const PHASE_THEMES: { [key: string]: { name: string, model: string, colors: { primary: string, accent: string, glow: string } } } = {
   '1': { name: 'Fractured Earth', model: 'planet1.glb', colors: { primary: '#3b82f6', accent: '#ea580c', glow: 'rgba(234, 88, 12, 0.4)' } },
@@ -89,6 +97,17 @@ export default function PhasePage() {
 
   const transcriptEndRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const divaWebcamRef = useRef<HTMLVideoElement>(null);
+  const screenVideoRef = useRef<HTMLVideoElement>(null);
+
+  // Live Diva (Faceless Gemini Live Voice + Screen Share + Barge-In)
+  const [divaLiveMode, setDivaLiveMode] = useState(false);
+  const [divaUserDraft, setDivaUserDraft] = useState('');
+  const [divaAiDraft, setDivaAiDraft] = useState('');
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [divaTheoryCleared, setDivaTheoryCleared] = useState(false);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const divaCamStreamRef = useRef<MediaStream | null>(null);
 
   const stopAllSpeech = () => {
     if (audioRef.current) {
@@ -226,6 +245,184 @@ export default function PhasePage() {
     if (!phaseData || isSpecialPhase) return null;
     return phaseData.modules.find((m: any) => m.id === selectedModuleId);
   }, [selectedModuleId, phaseData, isSpecialPhase]);
+
+  const currentCodeText = codeAnswers[currentQuestionIdx] ?? DEFAULT_COMMENT;
+  const currentCodeRef = useRef(currentCodeText);
+  const currentModuleRef = useRef(currentModule);
+  useEffect(() => { currentCodeRef.current = currentCodeText; }, [currentCodeText]);
+  useEffect(() => { currentModuleRef.current = currentModule; }, [currentModule]);
+
+  const divaLive = useGeminiLive({
+    webcamVideoRef: divaWebcamRef,
+    screenVideoRef,
+    frameIntervalMs: 2000,
+    muteLocalAudio: false,
+    onUnexpectedClose: () => {
+      if (divaLiveMode) {
+        setTimeout(() => {
+          reconnectDivaLiveRef.current();
+        }, 600);
+      }
+    },
+    onTranscript: (role, text, finished) => {
+      if (!text) return;
+      if (role === 'user') {
+        if (finished) {
+          setDivaUserDraft('');
+          setTranscript((prev) => [
+            ...prev,
+            { id: `live_${Date.now()}_${Math.random()}`, speaker: 'User', text },
+          ]);
+        } else {
+          setDivaUserDraft(text);
+        }
+      } else {
+        if (finished) {
+          setDivaAiDraft('');
+          setTranscript((prev) => [
+            ...prev,
+            { id: `live_${Date.now()}_${Math.random()}`, speaker: 'Diva', agent: 'Diva', text },
+          ]);
+        } else {
+          setDivaAiDraft(text);
+        }
+      }
+    },
+    onToolCall: async (toolName, args) => {
+      const mod = currentModuleRef.current;
+      const result = await executeLiveToolAction({
+        toolName,
+        args,
+        agent: 'Diva',
+        liveCode: currentCodeRef.current,
+        language: 'python',
+        nodeId: mod?.id,
+      });
+      if (result?.action === 'theory_cleared') {
+        setDivaTheoryCleared(true);
+      }
+      if (result?.action === 'grade_node_assignment') {
+        setGradeResult({
+          passed: result.passed,
+          feedback: result.feedback,
+          complexity: result.actual_complexity,
+        });
+      }
+      return result;
+    },
+    onFallbackRequired: (reason) => {
+      console.warn('[Diva Live] Falling back to standard chat:', reason);
+      setDivaLiveMode(false);
+    },
+  });
+
+  // Debounced Monaco editor sync to Live Diva (only when code actually changes)
+  const lastDivaCodeRef = useRef(currentCodeText);
+  useEffect(() => {
+    if (!divaLive.isConnected) return;
+    if (currentCodeText === lastDivaCodeRef.current) return;
+    const t = setTimeout(() => {
+      lastDivaCodeRef.current = currentCodeText;
+      divaLive.sendContextUpdate(`[Candidate Monaco Editor Code]\n${currentCodeText}`);
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [currentCodeText, divaLive.isConnected, divaLive.sendContextUpdate]);
+
+  const stopScreenShare = () => {
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
+    setIsScreenSharing(false);
+  };
+
+  const toggleScreenShare = async () => {
+    if (isScreenSharing) {
+      stopScreenShare();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      screenStreamRef.current = stream;
+      if (screenVideoRef.current) {
+        screenVideoRef.current.srcObject = stream;
+        await screenVideoRef.current.play().catch(() => {});
+      }
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => stopScreenShare());
+      setIsScreenSharing(true);
+    } catch (err) {
+      console.warn('[Diva ScreenShare] Cancelled or blocked:', err);
+    }
+  };
+
+  const divaSwitchingRef = useRef(false);
+  const reconnectDivaLiveRef = useRef<() => Promise<void>>(async () => {});
+
+  const stopDivaLiveSession = async () => {
+    divaLive.disconnect();
+    stopScreenShare();
+    divaCamStreamRef.current?.getTracks().forEach((t) => t.stop());
+    divaCamStreamRef.current = null;
+    setDivaLiveMode(false);
+  };
+
+  const startDivaLiveSession = async (customPrompt?: string) => {
+    if (divaSwitchingRef.current) return;
+    divaSwitchingRef.current = true;
+    stopAllSpeech();
+    divaLive.disconnect();
+    setDivaLiveMode(true);
+    try {
+      const res = await createLiveSessionAction({
+        agent: 'Diva',
+        targetCompany: phaseData?.targetCompany || 'FAANG',
+        targetRole: 'Software Engineer',
+        moduleContext: `${currentModuleRef.current?.chapterTitle || 'Module'}\n${currentModuleRef.current?.studyMaterial || ''}`,
+      });
+      if (!res.success || !res.bootstrap) {
+        throw new Error(res.error || 'Could not start Live Diva session.');
+      }
+      await divaLive.connect(
+        res.bootstrap,
+        customPrompt ||
+          `[System]: Live Socratic tutoring session started for "${currentModuleRef.current?.chapterTitle || 'this module'}". Greet the student warmly in 2 sentences and ask a quick checkpoint question.`
+      );
+    } catch (err: any) {
+      console.warn('[Diva Live] Bootstrap error:', err?.message);
+      setDivaLiveMode(false);
+    } finally {
+      divaSwitchingRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    reconnectDivaLiveRef.current = () =>
+      startDivaLiveSession('[System]: Live tutoring session reconnected. Continue seamlessly where we left off.');
+  });
+
+  const toggleDivaLive = async () => {
+    divaLive.primeAudio();
+    if (divaLiveMode) {
+      await stopDivaLiveSession();
+      return;
+    }
+    await startDivaLiveSession();
+  };
+
+  // Tear down Diva Live + Simli cleanly when switching modules or leaving moduleDetail so Simli's 1-session slot is freed
+  useEffect(() => {
+    if (phaseState !== 'moduleDetail' && divaLiveMode) {
+      stopDivaLiveSession();
+    }
+  }, [phaseState, selectedModuleId]);
+
+  const divaEffectiveSpeaking = divaLiveMode && divaLive.isConnected ? divaLive.isModelSpeaking : isOnyxSpeaking;
+
+  const divaPtt = useHoldToTalk({
+    enabled: divaLiveMode && divaLive.isConnected && phaseState === 'moduleDetail',
+    holdMs: 1000,
+    onStart: divaLive.startPushToTalk,
+    onStop: divaLive.stopPushToTalk,
+  });
 
   // AUTO-LECTURE & SPLIT-PANE INITIALIZATION
   useEffect(() => {
@@ -400,14 +597,19 @@ export default function PhasePage() {
     <div className="w-full h-screen bg-black font-sans text-white overflow-hidden p-6 relative">
       <audio ref={audioRef} onEnded={() => setIsOnyxSpeaking(false)} className="hidden" />
 
-      {/* 2D/3D Mode Toggle */}
-      <button 
-        onClick={() => setIsSimpleMode(!isSimpleMode)} 
-        className="absolute top-6 left-6 z-50 px-4 py-2 bg-black/40 border border-white/10 hover:bg-white/10 rounded-full font-mono text-[10px] text-gray-300 uppercase tracking-widest transition-colors backdrop-blur-md flex items-center gap-2"
-      >
-        <div className={`w-2 h-2 rounded-full ${isSimpleMode ? 'bg-green-500' : 'bg-[#0a84ff] animate-pulse'}`} />
-        {isSimpleMode ? "2D Active" : "3D Active"}
-      </button>
+      {/* Top-Left Brand + 2D/3D Mode Toggle (Hidden when full-screen InterviewRoom/Crucible has its own header) */}
+      {(!isSpecialPhase || phaseState !== 'interview') && (
+        <div className="absolute top-6 left-6 z-50 flex items-center gap-4">
+          <OnyxLogo size={32} href="/dashboard" showWordmark={phaseState !== 'moduleDetail'} />
+          <button 
+            onClick={() => setIsSimpleMode(!isSimpleMode)} 
+            className="px-4 py-2 bg-black/40 border border-white/10 hover:bg-white/10 rounded-full font-mono text-[10px] text-gray-300 uppercase tracking-widest transition-colors backdrop-blur-md flex items-center gap-2"
+          >
+            <div className={`w-2 h-2 rounded-full ${isSimpleMode ? 'bg-green-500' : 'bg-[#0a84ff] animate-pulse'}`} />
+            {isSimpleMode ? "2D Active" : "3D Active"}
+          </button>
+        </div>
+      )}
 
       {/* 3D Background */}
       {(!isSpecialPhase || phaseState !== 'interview') && (
@@ -515,27 +717,72 @@ export default function PhasePage() {
       {!isSpecialPhase && phaseState === 'moduleDetail' && currentModule && (
         <div className="w-full h-[calc(100vh-48px)] flex gap-6 animate-in fade-in slide-in-from-bottom-10 duration-700 relative z-10">
           
-          {/* LEFT PANEL: Diva's Socratic Chat Interface */}
-          <div className={`${glassClasses} w-[450px] flex flex-col overflow-hidden shrink-0`} style={{ borderLeft: `2px solid ${theme.colors.primary}`, boxShadow: getDynamicGlow(15) }}>
+          {/* LEFT PANEL: Diva's Photorealistic Video Feed & Socratic Chat Interface */}
+          <div className={`${glassClasses} w-[460px] flex flex-col overflow-hidden shrink-0`} style={{ borderLeft: `2px solid ${theme.colors.primary}`, boxShadow: getDynamicGlow(15) }}>
             
             {/* Header / Context */}
-            <div className="p-6 border-b border-white/10 shrink-0 bg-gradient-to-b from-white/5 to-transparent">
-              <button onClick={() => setPhaseState('roadmap')} className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors text-[10px] font-mono uppercase tracking-widest mb-4 w-fit">
-                <ChevronLeft size={14} /> Return to Roadmap
-              </button>
-              <h2 className="text-xl font-bold uppercase tracking-tighter mb-2 text-white leading-tight">{currentModule.chapterTitle}</h2>
-              <div className="flex items-center gap-3">
-                {isOnyxSpeaking && (
-                  <span className="flex items-center gap-2 text-[10px] font-mono text-purple-400 uppercase tracking-widest animate-pulse">
-                    <Volume2 size={12} /> Live Audio
-                  </span>
-                )}
-                {isOnyxThinking && (
-                  <span className="flex items-center gap-2 text-[10px] font-mono text-blue-400 uppercase tracking-widest">
-                    <Loader2 size={12} className="animate-spin" /> Diva is typing...
-                  </span>
-                )}
+            <div className="px-5 pt-4 pb-3 border-b border-white/10 shrink-0 bg-gradient-to-b from-white/5 to-transparent">
+              <div className="flex items-center justify-between mb-2">
+                <button onClick={() => setPhaseState('roadmap')} className="flex items-center gap-1.5 text-gray-400 hover:text-white transition-colors text-[10px] font-mono uppercase tracking-widest">
+                  <ChevronLeft size={14} /> Return to Roadmap
+                </button>
+                <div className="flex items-center gap-2">
+                  {isOnyxSpeaking && (
+                    <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-400 uppercase tracking-widest animate-pulse">
+                      <Volume2 size={12} /> Diva Speaking
+                    </span>
+                  )}
+                  {isOnyxThinking && (
+                    <span className="flex items-center gap-1.5 text-[10px] font-mono text-blue-400 uppercase tracking-widest">
+                      <Loader2 size={12} className="animate-spin" /> Diva is thinking...
+                    </span>
+                  )}
+                </div>
               </div>
+              <h2 className="text-lg font-bold uppercase tracking-tighter text-white leading-tight truncate">{currentModule.chapterTitle}</h2>
+            </div>
+
+            {/* FACELESS LIVE VOICE & SCREEN-SHARE CONTROL BAR */}
+            <div className="px-4 py-3 bg-[#050505] border-b border-white/10 shrink-0">
+              <video ref={divaWebcamRef} autoPlay playsInline muted className="hidden" />
+              <video ref={screenVideoRef} autoPlay playsInline muted className="hidden" />
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  onClick={toggleDivaLive}
+                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl font-mono text-[10px] uppercase tracking-wider font-bold border transition-all ${
+                    divaLiveMode
+                      ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.3)]'
+                      : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10'
+                  }`}
+                >
+                  <Radio size={12} className={divaLive.isConnected ? 'animate-ping text-emerald-400' : ''} />
+                  {divaLiveMode
+                    ? divaLive.isConnected
+                      ? divaEffectiveSpeaking
+                        ? 'Diva Speaking (Interruptible)'
+                        : 'Live Voice Active'
+                      : 'Connecting Live...'
+                    : 'Go Live (Voice + Screen)'}
+                </button>
+                <button
+                  onClick={toggleScreenShare}
+                  disabled={!divaLiveMode}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl font-mono text-[10px] uppercase tracking-wider font-bold border transition-all disabled:opacity-40 ${
+                    isScreenSharing
+                      ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                      : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10'
+                  }`}
+                  title="Share your screen so Diva can see your IDE, terminal, or diagrams live"
+                >
+                  {isScreenSharing ? <MonitorOff size={12} /> : <Monitor size={12} />}
+                  {isScreenSharing ? 'Stop Share' : 'Share Screen'}
+                </button>
+              </div>
+              {divaTheoryCleared && (
+                <div className="mt-2 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono text-[10px] uppercase tracking-wider text-center">
+                  Theory Cleared — Assignment Unlocked
+                </div>
+              )}
             </div>
 
             {/* Browser Autoplay Notification Banner */}
@@ -592,38 +839,153 @@ export default function PhasePage() {
                   </div>
                 </div>
               ))}
+              {divaUserDraft && (
+                <div className="flex flex-col max-w-[90%] self-end items-end">
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-400 mb-1">You (Live)</span>
+                  <div className="px-4 py-3 text-sm leading-relaxed font-mono bg-emerald-500/15 border border-emerald-400/30 text-white rounded-2xl rounded-tr-sm">
+                    {divaUserDraft}
+                    <span className="inline-block w-1.5 h-3.5 bg-emerald-400 ml-1 align-middle animate-pulse" />
+                  </div>
+                </div>
+              )}
+              {divaAiDraft && (
+                <div className="flex flex-col max-w-[90%] self-start items-start">
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-purple-400 mb-1">Diva (Speaking)</span>
+                  <div className="px-4 py-3 text-sm leading-relaxed font-mono text-gray-100 border-l-2" style={{ borderColor: theme.colors.accent }}>
+                    {divaAiDraft}
+                    <span className="inline-block w-1.5 h-3.5 bg-purple-400 ml-1 align-middle animate-pulse" />
+                  </div>
+                </div>
+              )}
               <div ref={transcriptEndRef} />
             </div>
 
             {/* Input & Mic Controller */}
             <div className="p-4 border-t border-white/10 bg-black/40 shrink-0">
+              {divaLiveMode && divaLive.isConnected && (
+                <div className="mb-2 flex flex-col gap-1">
+                  <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider">
+                    <span className={divaPtt.isArmed ? 'text-emerald-400 font-bold animate-pulse' : divaPtt.isHolding ? 'text-amber-300 font-bold' : 'text-gray-400'}>
+                      {divaPtt.isArmed
+                        ? '● MIC LIVE — Keep holding Space, release to send'
+                        : divaPtt.isHolding
+                        ? `Hold Space to open mic... (${((1000 * (100 - divaPtt.holdProgress)) / 100000).toFixed(1)}s)`
+                        : 'Hold SPACE (1s) or hold Mic button to talk to Diva'}
+                    </span>
+                    {divaPtt.isArmed && <span className="text-emerald-400 font-bold">{divaLive.micLevel}%</span>}
+                  </div>
+                  {(divaPtt.isHolding || divaPtt.isArmed) && (
+                    <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-75 ${divaPtt.isArmed ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                        style={{ width: `${divaPtt.isArmed ? Math.max(15, divaLive.micLevel) : divaPtt.holdProgress}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex gap-2">
                 <button 
-                  onClick={toggleMicListening}
-                  disabled={isOnyxThinking || isTranscribing}
-                  className={`flex items-center justify-center px-4 py-3 rounded-xl border transition-all ${
-                    isListening 
+                  onMouseDown={() => {
+                    if (divaLiveMode && divaLive.isConnected) divaPtt.beginHold();
+                  }}
+                  onMouseUp={() => {
+                    if (divaLiveMode && divaLive.isConnected) divaPtt.endHold();
+                  }}
+                  onMouseLeave={() => {
+                    if (divaLiveMode && divaLive.isConnected) divaPtt.endHold();
+                  }}
+                  onClick={() => {
+                    if (!(divaLiveMode && divaLive.isConnected)) {
+                      toggleMicListening();
+                    }
+                  }}
+                  disabled={!divaLiveMode && (isOnyxThinking || isTranscribing)}
+                  className={`flex items-center justify-center px-4 py-3 rounded-xl border transition-all select-none ${
+                    divaLiveMode && divaLive.isConnected
+                      ? divaPtt.isArmed
+                        ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.45)]'
+                        : divaPtt.isHolding
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        : 'bg-white/5 border-white/15 text-gray-300 hover:text-white hover:bg-white/10'
+                      : isListening 
                       ? 'bg-red-500 border-red-400 text-white animate-pulse shadow-[0_0_20px_rgba(239,68,68,0.4)]' 
                       : isTranscribing
                       ? 'bg-blue-600/30 border-blue-500 text-blue-300'
                       : 'bg-white/5 border-white/10 text-gray-300 hover:text-white hover:bg-white/10'
                   }`}
-                  title={isListening ? "Click to stop recording" : "Click to speak"}
+                  title={
+                    divaLiveMode && divaLive.isConnected
+                      ? 'Hold Spacebar (or hold this button) for 2 seconds to speak, release to send'
+                      : isListening
+                      ? 'Click to stop recording'
+                      : 'Click to speak'
+                  }
                 >
-                  {isTranscribing ? <Loader2 size={16} className="animate-spin" /> : isListening ? <MicOff size={16} /> : <Mic size={16} />}
+                  {divaLiveMode && divaLive.isConnected ? (
+                    <Mic size={16} />
+                  ) : isTranscribing ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : isListening ? (
+                    <MicOff size={16} />
+                  ) : (
+                    <Mic size={16} />
+                  )}
                 </button>
                 <input 
                   type="text" 
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && sendToHiveMind(chatInput)}
-                  disabled={isOnyxThinking || isTranscribing}
-                  placeholder={isTranscribing ? "Transcribing speech..." : isListening ? "Listening... click mic again when finished" : "Ask Diva a question..."}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      if (divaLiveMode) {
+                        const msg = chatInput.trim();
+                        if (msg) {
+                          setTranscript((prev) => [...prev, { id: `u_${Date.now()}`, speaker: 'User', text: msg }]);
+                          setChatInput('');
+                          if (divaLive.isConnected) {
+                            divaLive.sendTextMessage(msg);
+                          } else {
+                            startDivaLiveSession(`Student typed: ${msg}`);
+                          }
+                        }
+                      } else {
+                        sendToHiveMind(chatInput);
+                      }
+                    }
+                  }}
+                  disabled={!divaLiveMode && (isOnyxThinking || isTranscribing)}
+                  placeholder={
+                    divaLiveMode
+                      ? divaLive.isConnected
+                        ? 'Live mic ON — talk naturally or type to Diva...'
+                        : 'Connecting Live Diva + Simli...'
+                      : isTranscribing
+                      ? 'Transcribing speech...'
+                      : isListening
+                      ? 'Listening... click mic again when finished'
+                      : 'Ask Diva a question...'
+                  }
                   className="flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-white/30 font-mono placeholder:text-gray-600 disabled:opacity-50"
                 />
                 <button 
-                  onClick={() => sendToHiveMind(chatInput)}
-                  disabled={!chatInput.trim() || isOnyxThinking || isTranscribing}
+                  onClick={() => {
+                    if (divaLiveMode) {
+                      const msg = chatInput.trim();
+                      if (msg) {
+                        setTranscript((prev) => [...prev, { id: `u_${Date.now()}`, speaker: 'User', text: msg }]);
+                        setChatInput('');
+                        if (divaLive.isConnected) {
+                          divaLive.sendTextMessage(msg);
+                        } else {
+                          startDivaLiveSession(`Student typed: ${msg}`);
+                        }
+                      }
+                    } else {
+                      sendToHiveMind(chatInput);
+                    }
+                  }}
+                  disabled={!chatInput.trim() || (!divaLiveMode && (isOnyxThinking || isTranscribing))}
                   className="p-3 rounded-xl bg-white text-black hover:bg-gray-200 transition-colors disabled:opacity-30 flex items-center justify-center shrink-0"
                 >
                   <Send size={16} />

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import Editor from '@monaco-editor/react';
 import { BRAIN_URL } from '@/lib/brain';
+import OnyxLogo from '@/app/components/OnyxLogo';
 
 export default function AmazonAIAssessment({ onExit }: { onExit: () => void }) {
   const [incident, setIncident] = useState<any>(null);
@@ -128,6 +129,8 @@ export default function AmazonAIAssessment({ onExit }: { onExit: () => void }) {
       {/* TOP HEADER */}
       <div className="flex justify-between items-center mb-4 shrink-0">
         <div className="flex items-center gap-4">
+          <OnyxLogo size={28} textClassName="text-lg" />
+          <div className="h-4 w-[1px] bg-white/20" />
           <button 
             onClick={onExit} 
             className="flex items-center gap-1.5 text-xs font-mono text-gray-400 hover:text-white transition-colors uppercase tracking-widest"
