@@ -33,24 +33,72 @@ export async function generateRoadmapAction(formData: any, hasResume: boolean, c
 
     console.log("Server Action: Waking up Sam (Python) to generate curriculum...");
 
-    // 1. Call Python (Sam) to do the heavy AI lifting
-    const response = await fetch(`${BRAIN_URL}/api/sam/onboard`, {
-      method: "POST",
-      headers: brainHeaders(),
-      body: JSON.stringify({
-        user_id: userId,
-        user_email: userEmail,
-        name: formData.name || 'Candidate',
-        target_role: formData.targetRole,
-        target_company: formData.targetCompany,
-        current_year: formData.currentYear || "Unknown",
-        diagnostic_score: diagnosticScore
-      }),
-    });
+    // 1. Try Python (Sam) with a 12s timeout; seamlessly fall back to direct Gemini in Next.js
+    //    so production (Vercel) NEVER breaks if Render is cold-starting or sleeping.
+    let gameData: any = null;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      const response = await fetch(`${BRAIN_URL}/api/sam/onboard`, {
+        method: "POST",
+        headers: brainHeaders(),
+        signal: controller.signal,
+        body: JSON.stringify({
+          user_id: userId,
+          user_email: userEmail,
+          name: formData.name || 'Candidate',
+          target_role: formData.targetRole,
+          target_company: formData.targetCompany,
+          current_year: formData.currentYear || "Unknown",
+          diagnostic_score: diagnosticScore
+        }),
+      });
+      clearTimeout(timer);
+      if (response.ok) {
+        const aiData = await response.json();
+        if (aiData?.gameData?.modules?.length) {
+          gameData = aiData.gameData;
+        }
+      } else {
+        console.warn(`Sam Python returned ${response.status}; switching to direct Gemini fallback.`);
+      }
+    } catch (pyErr: any) {
+      console.warn("Sam Python unreachable/timed out; switching to direct Gemini fallback:", pyErr?.message || pyErr);
+    }
 
-    if (!response.ok) throw new Error("Failed to wake up Sam in the Python backend.");
-    const aiData = await response.json();
-    const gameData = aiData.gameData;
+    if (!gameData) {
+      const fallbackPrompt = `You are Sam, the curriculum orchestrator for Onyx. Generate a 5-phase FAANG interview preparation roadmap for ${formData.name || 'Candidate'} targeting ${formData.targetRole || 'Software Engineer'} at ${formData.targetCompany || 'FAANG'} (current year: ${formData.currentYear || 'Final Year'}, diagnostic score: ${diagnosticScore}/100).
+Return STRICT JSON matching this exact schema (5 modules, each with 3 chapters):
+{
+  "jobProfile": { "title": "string", "targetCompany": "string", "summary": "string" },
+  "modules": [
+    {
+      "phase_id": 1,
+      "module_title": "string",
+      "chapters": [
+        {
+          "title": "string",
+          "notes": "string",
+          "study_material": "string (2-3 crisp paragraphs)",
+          "assignment_prompts": ["Coding problem 1 with clear O(n) constraint", "Coding problem 2"],
+          "youtube_search_term": "string"
+        }
+      ]
+    }
+  ]
+}`;
+      const gemResp = await genai.models.generateContent({
+        model: GEMINI_MODELS.FAST,
+        contents: fallbackPrompt,
+        config: { responseMimeType: 'application/json' },
+      });
+      const rawText = (gemResp.text || '').replace(/```json|```/g, '').trim();
+      gameData = JSON.parse(rawText);
+    }
+
+    if (!gameData?.modules?.length) {
+      throw new Error("Failed to generate curriculum modules.");
+    }
 
     // 2. Clean slate the DB
     await prisma.roadmap.deleteMany({ where: { userId: userId } });
@@ -345,7 +393,13 @@ export async function signUpAction(formData: FormData) {
 
     return { success: true };
   } catch (error: any) {
-    return { success: false, error: "Critical database insertion failure." };
+    console.error("signUpAction DB error:", error?.message || error);
+    return {
+      success: false,
+      error: error?.code === 'P2002'
+        ? "A profile with this Auth Sync ID already exists."
+        : "Database connection failed. Check internet/DNS and retry."
+    };
   }
 }
 
